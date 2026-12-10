@@ -64,7 +64,8 @@ export function createPlayer(opts) {
     exes: [],
     kids: [],          // 出生年份
     gear: [],          // 買過/抽到的手套球棒
-    promises: 0,       // 在群組回 "買" 但還沒買的次數
+    promises: 0,       // 今年在群組回 "買" 的次數
+    promisesOld: 0,    // 去年喊的 "買", 今年逛裝備店時還可以兌現
     shuoshuo: false,   // 說說哥 (被唾棄)
     shuoCount: 0,
     injuries: [],      // { name, chronic, year }
@@ -75,6 +76,8 @@ export function createPlayer(opts) {
     carry: {},         // 每項能力未滿一級的進度 (原作的進度槽)
     sixes: 0,          // 28 歲前擲出 6 的次數, 累積 5 次解鎖天才
     genius: false,     // 天才: 每顆骰至少 4 點
+    vibe: 0,           // 氣氛隊友指數: 只會搞笑不會打球 (負面)
+    divorced: 0,       // 離婚次數
   };
 }
 

@@ -20,7 +20,7 @@ export function seasonAwards(s, rng) {
   if (st.outs >= 45 && era(st) < best('era', -1)) out.push(`隊內最佳投手 (防禦率 ${era(st).toFixed(2)})`);
   if (y.war.total > best('war') && y.war.total >= 0.8) out.push(`隊內 MVP (WAR ${y.war.total.toFixed(1)})`);
   if (y.attended >= 45) out.push('練球全勤獎');
-  if (p.rapport >= 85) out.push('年度氣氛王');
+  if (p.rapport >= 85) out.push('年度人緣王');
   if (y.finish === '冠軍') out.push('聯賽冠軍');
   return out;
 }
@@ -38,15 +38,18 @@ export function finalScore(s) {
   const parts = {
     field: Math.round(w.total * 4 + c.champs * 3 + c.awards.length * 1.5),
     gear: Math.round(Math.min(40, gloves.length * 2) + Math.min(30, bats.length * 1.5) + (bestG + 1) * 5 + (bestB + 1) * 4),
-    family: (married ? 15 : p.partner ? 6 : 0) + p.kids.length * 8,
-    team: Math.round(p.rapport / 5) - (p.shuoshuo ? 20 : 0),
+    family: (married ? 20 : p.partner ? 6 : 0) + p.kids.length * 8 - (p.divorced || 0) * 12
+      + (p.partner ? Math.round((p.partner.aff - 50) / 5) : 0),
+    team: Math.round((p.rapport - 40) / 3) - (p.shuoshuo ? 20 : 0) - (p.vibe || 0) * 2,
     body: -chronic.length * 6 - Math.min(10, p.injuries.length - chronic.length),
   };
   const total = Object.values(parts).reduce((a, b) => a + b, 0);
   let family;
   if (married) family = `已婚 (${p.partner.name})${p.kids.length ? `, ${p.kids.length} 個孩子` : ', 還沒有孩子'}`;
   else if (p.partner) family = `和 ${p.partner.name} 交往中`;
-  else family = '單身';
+  else family = p.divorced ? '離婚, 單身' : '單身';
+  if (married && p.partner.aff < 25) family += ' (冷戰中)';
+  if (!married && p.divorced && p.kids.length) family += `, ${p.kids.length} 個孩子週末見`;
   return {
     total, parts, war: w,
     gloves: gloves.length, bats: bats.length,
@@ -70,6 +73,8 @@ export function careerTitles(s) {
   if (f.gloves >= 8) t.push('手套收藏家');
   if (f.bats >= 8) t.push('球棒軍火庫');
   if (p.shuoshuo) t.push('說說哥');
+  if ((p.vibe || 0) >= 3) t.push('氣氛隊友');
+  if (p.divorced) t.push('為棒球犧牲家庭的男人');
   if (f.kids >= 3) t.push('自組一支球隊中');
   if (c.practices >= 700) t.push('練球鐵人');
   if (f.chronic.length >= 2) t.push('全身是傷的戰士');

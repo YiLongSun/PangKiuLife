@@ -20,7 +20,14 @@ import { simulateGame, simulateOther, emptyStats, addStats, avg, era } from './m
 import { warLine } from './war.js';
 import { seasonAwards, finalScore, careerTitles } from './awards.js';
 
-export const SAVE_VERSION = 2;
+export const SAVE_VERSION = 3;
+
+// 紀錄分段 (畫面上一段一張卡片)
+const STAGE_OF = {
+  yearStart: '年初', role: '年初', evening: '年初', shop: '運動用品店',
+  'card:practice': '週六練球', 'card:game': '週日比賽', 'card:line': 'LINE 群組', 'card:life': '生活',
+  love: '感情與家庭', practice: '練球結算', alloc: '練球結算', season: '賽季', yearEnd: '年末',
+};
 
 export const jobOf = (p) => JOBS.find((j) => j.id === p.jobId) || JOBS[0];
 export const posName = (id) => POSITIONS.find((x) => x.id === id)?.name || id;
@@ -40,6 +47,7 @@ export function newGame(opts, seed) {
     y: null, // 今年的暫存資料
     career: { stats: emptyStats(), seasons: [], awards: [], champs: 0, practices: 0 },
     log: [],
+    stage: '入隊',
   };
   log(s, 'h', `${s.startYear} 年, ${s.p.name} (${s.p.age} 歲, ${jobOf(s.p).name}) 加入了${TEAM.city}的${TEAM.name}!`);
   log(s, 'info', `繳了入隊費 ${MONEY.joinFee} 元. 每${TEAM.practiceDay}練球, 比賽都在${TEAM.gameDay}.`);
@@ -51,7 +59,7 @@ export function newGame(opts, seed) {
 }
 
 function log(s, type, text) {
-  s.log.push({ type, text, year: s.year });
+  s.log.push({ type, text, year: s.year, g: s.stage || '紀錄' });
 }
 
 function mateName(s, rng) {
@@ -70,6 +78,7 @@ function fill(s, text, mate) {
 function run(s) {
   while (!s.prompt && s.queue.length && s.phase === 'play') {
     const step = s.queue.shift();
+    s.stage = STAGE_OF[step] || s.stage;
     STEPS[step](s);
   }
 }
@@ -92,8 +101,9 @@ export function answer(s, idx) {
 
 // ============ 年初 ============
 function startYear(s) {
+  const carry = (s.y && s.y.next) || {};
   s.y = {
-    missPractice: 0, missGame: 0, injuryWeeks: 0, cards: [], bought: [],
+    missPractice: 0, homeBan: carry.missPractice || 0, missGame: 0, injuryWeeks: 0, cards: [], bought: [],
     attended: 0, practiceRate: 0, stats: null, record: null, finish: null, awards: [],
   };
   s.queue = ['yearStart', 'role', 'evening', 'shop', 'card:practice', 'card:game', 'card:line', 'card:life', 'love', 'practice', 'alloc', 'season', 'yearEnd'];
@@ -103,8 +113,6 @@ const STEPS = {
   yearStart(s) {
     const rng = rngOf(s);
     const p = s.p;
-    const yr = s.startYear + s.year - 1;
-    if (s.year > 1) log(s, 'h', `${yr} 年 · ${p.age} 歲`);
     // 預算: 每個人每月一樣
     p.budget += MONEY.monthlyBudget * 12 - MONEY.yearFee;
     log(s, 'info', `💰 今年的棒球預算入帳 (每月 ${MONEY.monthlyBudget.toLocaleString()} 元), 扣掉年費 ${MONEY.yearFee} 元, 目前可用 ${p.budget.toLocaleString()} 元.`);
@@ -126,6 +134,8 @@ const STEPS = {
         }
       }
     }
+    // 隊友感情會慢慢回到中間 (再好再壞, 一年後大家也忘得差不多)
+    p.rapport = Math.round(p.rapport * 0.75 + 12.5);
     updateMood(s);
   },
 
@@ -139,7 +149,8 @@ const STEPS = {
 
   shop(s) {
     const rng = rngOf(s);
-    s.y.stock = [makeItem('glove', rng), makeItem('glove', rng), makeItem('bat', rng), makeItem('bat', rng)];
+    // 架上保證至少有一個高階以上的手套和一支高階以上的球棒
+    s.y.stock = [makeItem('glove', rng, HIGH_END(rng)), makeItem('glove', rng), makeItem('bat', rng, HIGH_END(rng)), makeItem('bat', rng)];
     showShop(s);
   },
 
@@ -201,11 +212,29 @@ const STEPS = {
     if (chronic) items.push(['舊傷復健', chronic]);
     if (y.injuryWeeks) items.push(['受傷', y.injuryWeeks]);
     if (y.missPractice) items.push(['事件', y.missPractice]);
+    if (y.homeBan) items.push(['冷戰禁足', y.homeBan]);
     const missed = items.reduce((a, [, n]) => a + n, 0);
     const attended = clamp(SCHEDULE.practices - missed, 0, SCHEDULE.practices);
     y.attended = attended;
     y.practiceRate = attended / SCHEDULE.practices;
+    // 練太多球 → 家庭失和; 常在家 → 感情變好
+    if (p.partner) {
+      const young = p.kids.some((b) => s.year - b <= 6);
+      const tol = p.partner.married ? (young ? 26 : 34) : 40;
+      const over = attended - tol;
+      if (over > 0) {
+        const d = Math.round(over * (young ? 0.8 : 0.5));
+        p.partner.aff = clamp(p.partner.aff - d, 0, 100);
+        log(s, 'love', `😤 一年練了 ${attended} 個週六, ${p.partner.name}: "你乾脆搬去球場住." (感情 -${d})`);
+      } else if (over <= -12) {
+        p.partner.aff = clamp(p.partner.aff + 4, 0, 100);
+        log(s, 'love', `🏠 今年週末常在家, ${p.partner.name} 很開心. (感情 +4)`);
+      }
+    }
     s.career.practices += attended;
+    // 有沒有常來練球, 隊友都看在眼裡
+    if (attended >= 36) p.rapport = clamp(p.rapport + 4, 0, 100);
+    else if (attended < 20) p.rapport = clamp(p.rapport - 4, 0, 100);
 
     // 🎲 練球骰 (原作的骰子機制): 基本 3~6 顆 (35% / 40% / 20% / 5%), 再依練球出席增減
     const r = rng.R();
@@ -264,11 +293,11 @@ const HANDLERS = {
     const p = s.p;
     p.evening = EVENINGS[i].id;
     log(s, 'act', `🌙 平日晚上: ${EVENINGS[i].name}`);
-    const job = jobOf(p);
-    if (p.evening === 'ot') p.career = clamp(p.career + 12, 0, 100);
-    else p.career = clamp(p.career - Math.round(4 * job.pressure), 0, 100);
-    if (p.evening === 'love' && p.partner) p.partner.aff = clamp(p.partner.aff + 12, 0, 100);
-    if (p.evening === 'chill') p.mood = clamp(p.mood + 10, 0, 100);
+    // 每個選擇都有得有失
+    const fx = { ...EVENINGS[i].fx };
+    if (p.evening !== 'ot') fx.career = (fx.career || 0) - Math.round(4 * jobOf(p).pressure);
+    const txt = applyFx(s, fx);
+    if (txt) log(s, 'info', `└ ${txt}`);
   },
   shop(s, i) {
     const y = s.y, p = s.p;
@@ -277,13 +306,20 @@ const HANDLERS = {
     p.budget -= it.price;
     p.gear.push({ ...it, year: s.startYear + s.year - 1, from: 'buy' });
     y.bought.push(it);
-    if (p.promises) {
+    if (p.promises || p.promisesOld) {
       log(s, 'good', `✅ 你真的買了! 群組裡之前喊的 "買" 兌現了.`);
-      p.promises = 0;
+      p.promises = 0; p.promisesOld = 0;
     }
     const moodUp = 4 + it.grade * 3;
     p.mood = clamp(p.mood + moodUp, 0, 100);
     log(s, 'gear', `🛍️ 買了 ${itemName(it)} (${GEAR[it.type].name}, ${GRADES[it.grade]}, ${it.price.toLocaleString()} 元). 心情 +${moodUp}`);
+    if (p.partner) {
+      // 另一半看到帳單...
+      const n = y.bought.length;
+      const hurt = Math.round((1 + it.grade + (n - 1) * 2) * (p.partner.married ? 1.3 : 1));
+      p.partner.aff = clamp(p.partner.aff - hurt, 0, 100);
+      log(s, 'love', `🧾 ${p.partner.name} 看到包裹: "${n > 1 ? '今年第 ' + n + ' 個了吧?' : '又買?'}" (感情 -${hurt})`);
+    }
     if (it.price >= SHOWOFF_PRICE) {
       ask(s, 'showoff', '📱 要貼到 LINE 群嗎?', `新的 ${itemName(it)} 到手了, 要不要拍照貼到群組?`, [
         { label: '貼! 順便嗆大家: 不買就是說說哥', sub: '隊友會很羨慕 (或很不爽)' },
@@ -316,11 +352,10 @@ const HANDLERS = {
     const rng = rngOf(s);
     const ev = EVENTS.find((e) => e.id === data.id);
     const c = ev.choices[data.order ? data.order[i] : i];
-    const odds = c.odds === undefined ? 1 : typeof c.odds === 'function' ? c.odds(s) : c.odds;
-    const ok = rng.R() < odds;
+    const ok = rng.R() < oddsOf(s, c);
     const res = ok || !c.bad ? c.good : c.bad;
     const fx = applyFx(s, res.fx || {});
-    const tag = c.odds === undefined ? '' : ok ? '✅ ' : '❌ ';
+    const tag = ok ? '✅ ' : '❌ ';
     log(s, 'event', `${tag}${fill(s, c.label, data.mate)}: ${fill(s, res.msg, data.mate)}${fx ? ` (${fx})` : ''}`);
   },
   meet(s, i, data) {
@@ -342,7 +377,7 @@ const HANDLERS = {
     const p = s.p, pt = p.partner;
     if (i === 1) { log(s, 'love', '戒指盒又被收回抽屜深處.'); return; }
     if (rng.chance(Math.min(0.95, (pt.aff + 10) / 100))) {
-      pt.married = true; pt.marriedYear = s.year;
+      pt.married = true; pt.marriedYear = s.year; pt.aff = clamp(pt.aff + 15, 0, 100);
       p.mood = clamp(p.mood + 15, 0, 100);
       p.rapport = clamp(p.rapport + 5, 0, 100);
       log(s, 'love', `💍 ${pt.name} 答應了! 婚禮上全隊穿球衣來當伴郎團. (婚後要分擔家事喔)`);
@@ -366,6 +401,9 @@ const HANDLERS = {
   },
 };
 
+// 高階以上 = 價格落在區間的 40% 以上
+const HIGH_END = (rng) => 0.4 + 0.6 * Math.pow(rng.R(), 1.4);
+
 function showShop(s) {
   const y = s.y, p = s.p;
   const opts = y.stock.map((it) => ({
@@ -374,7 +412,7 @@ function showShop(s) {
     disabled: it.price > p.budget,
   }));
   opts.push({ label: '離開裝備店', sub: `剩餘預算 ${p.budget.toLocaleString()} 元` });
-  ask(s, 'shop', '🧤 運動用品店', `預算 ${p.budget.toLocaleString()} 元. 今天架上有:${p.promises ? ` (你在群組喊過 ${p.promises} 次 "買")` : ''}`, opts);
+  ask(s, 'shop', '🧤 運動用品店', `預算 ${p.budget.toLocaleString()} 元. 今天架上有:${p.promisesOld ? ` (你去年在群組喊過 ${p.promisesOld} 次 "買", 今年沒買就算數)` : ''}`, opts);
 }
 
 function drawCard(s, cat) {
@@ -385,13 +423,19 @@ function drawCard(s, cat) {
   const ev = rng.weighted(pool);
   used.push(ev.id);
   const mate = mateName(s, rng);
-  const oddsOf = (c) => (c.odds === undefined ? 1 : clamp(typeof c.odds === 'function' ? c.odds(s) : c.odds, 0, 1));
-  // 成功率高的選項排在上面 (一定成功的排最前面)
-  const order = ev.choices.map((c, i) => i).sort((a, b) => oddsOf(ev.choices[b]) - oddsOf(ev.choices[a]));
-  const pct = (c) => (c.odds === undefined ? '一定成功' : `成功率 ${Math.round(oddsOf(c) * 100)}%`);
+  // 成功率高的選項排在上面
+  const order = ev.choices.map((c, i) => i).sort((a, b) => oddsOf(s, ev.choices[b]) - oddsOf(s, ev.choices[a]));
+  const pct = (c) => `成功率 ${Math.round(oddsOf(s, c) * 100)}%`;
   const catName = { practice: '練球', game: '比賽', line: 'LINE 群', life: '生活' }[cat];
   ask(s, 'card', `事件｜${catName}｜${ev.title}`, fill(s, ev.text, mate),
     order.map((i) => ({ label: fill(s, ev.choices[i].label, mate), sub: pct(ev.choices[i]) })), { id: ev.id, mate, order });
+}
+
+// 事件成功率: 沒有一定成功的事, 也沒有完全不可能的事
+export const ODDS_MIN = 0.05, ODDS_MAX = 0.85;
+export function oddsOf(s, c) {
+  const raw = c.odds === undefined ? 0.75 : typeof c.odds === 'function' ? c.odds(s) : c.odds;
+  return clamp(raw, ODDS_MIN, ODDS_MAX);
 }
 
 const FX_NAMES = { mood: '心情', career: '事業', aff: '感情', rapport: '隊友感情', pts: '練球點數' };
@@ -416,13 +460,15 @@ function applyFx(s, fx) {
     parts.push(`${fx.injury.name}, 休 ${fx.injury.weeks} 週`);
   }
   if (fx.promise) { p.promises += fx.promise; }
+  if (fx.vibe) { p.vibe = (p.vibe || 0) + fx.vibe; parts.push(`氣氛隊友指數 +${fx.vibe}`); }
   return parts.join(', ');
 }
 
 function updateMood(s) {
   const p = s.p;
   let target = 50 + (p.career - 50) * 0.3;
-  if (p.partner) target += (p.partner.aff - 50) * 0.3 + (p.partner.married ? 3 : 0);
+  if (p.partner) target += (p.partner.aff - 50) * 0.6 + (p.partner.married ? 3 : 0);
+  if (p.divorced) target -= 6;
   target += Math.min(3, p.kids.length) * 2;
   target -= p.injuries.filter((x) => x.chronic).length * 4;
   if (p.shuoshuo) target -= 5;
@@ -574,10 +620,14 @@ function endYear(s) {
   } else log(s, 'info', '🧧 尾牙什麼都沒抽到, 只吃了一桌菜.');
 
   // 說說哥結算
-  if (p.promises > 0) {
-    p.shuoCount += p.promises;
-    log(s, 'bad', `📱 今年在群組喊了 ${p.promises} 次 "買" 卻沒買. (累計 ${p.shuoCount} 次)`);
-    p.promises = 0;
+  // 說說哥結算: 去年喊的 "買", 今年逛裝備店還是沒買, 就算數
+  const unpaid = p.promisesOld || 0;
+  p.promisesOld = p.promises;
+  p.promises = 0;
+  if (p.promisesOld) log(s, 'line', `📱 今年在群組喊了 ${p.promisesOld} 次 "買", 明年逛裝備店記得兌現.`);
+  if (unpaid > 0) {
+    p.shuoCount += unpaid;
+    log(s, 'bad', `📱 去年在群組喊了 ${unpaid} 次 "買", 到現在都沒買. (累計 ${p.shuoCount} 次)`);
     if (p.shuoCount > 5 && !p.shuoshuo) {
       p.shuoshuo = true;
       p.rapport = clamp(p.rapport - 25, 0, 100);
@@ -588,17 +638,29 @@ function endYear(s) {
   // 感情變化
   const pt = p.partner;
   if (pt) {
-    pt.aff = clamp(pt.aff - 4, 0, 100);
-    if (pt.aff < 15) {
-      if (pt.married) {
-        p.mood = clamp(p.mood - 10, 0, 100);
-        log(s, 'bad', `🥶 你和 ${pt.name} 陷入冷戰, 家裡的空氣比冬天的球場還冷.`);
-      } else {
-        log(s, 'love', `💔 ${pt.name} 說: "你愛棒球比愛我還多." 你們分手了.`);
+    pt.aff = clamp(pt.aff - (pt.married ? 3 : 4), 0, 100);
+    if (pt.married && pt.aff < 20) {
+      pt.cold = (pt.cold || 0) + 1;
+      if (pt.cold >= 2 && pt.aff < 10) {
+        log(s, 'bad', `💔 冷戰第 ${pt.cold} 年, ${pt.name} 遞出了離婚協議書. ${p.kids.length ? '小孩跟著媽媽, 你只有週末能見到他們.' : ''}`);
         p.exes.push(pt.name);
+        p.divorced = (p.divorced || 0) + 1;
         p.partner = null;
+        p.mood = clamp(p.mood - 25, 0, 100);
+        p.rapport = clamp(p.rapport - 5, 0, 100);
+      } else {
         p.mood = clamp(p.mood - 12, 0, 100);
+        s.y.next = { missPractice: 6 };
+        log(s, 'bad', `🥶 你和 ${pt.name} 陷入冷戰, 家裡的空氣比冬天的球場還冷. 明年週末要乖乖在家. (心情 -12)`);
       }
+    } else if (pt.married) {
+      pt.cold = 0;
+      if (pt.aff >= 75) { p.mood = clamp(p.mood + 6, 0, 100); log(s, 'love', `🥰 ${pt.name} 今年很支持你打球, 還幫你洗球衣. (心情 +6)`); }
+    } else if (pt.aff < 15) {
+      log(s, 'love', `💔 ${pt.name} 說: "你愛棒球比愛我還多." 你們分手了.`);
+      p.exes.push(pt.name);
+      p.partner = null;
+      p.mood = clamp(p.mood - 12, 0, 100);
     }
   }
 
@@ -627,6 +689,7 @@ export function retire(s, reason = '自己宣布引退') {
   s.retireReason = reason;
   s.final = finalScore(s);
   s.titles = careerTitles(s);
+  s.stage = '引退';
   log(s, 'h', `👋 ${s.p.name} 引退了 (${reason}).`);
   return s;
 }
