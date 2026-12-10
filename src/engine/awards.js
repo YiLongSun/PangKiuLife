@@ -20,7 +20,7 @@ export function seasonAwards(s, rng) {
   if (st.sb >= 3 && st.sb > best.sb) out.push(`隊內盜壘王 (${st.sb} 盜)`);
   if (st.outs >= 45 && era(st) < best.era) out.push(`隊內最佳投手 (防禦率 ${era(st).toFixed(2)})`);
   if (y.war.total > best.war) out.push(`隊內 MVP (WAR ${y.war.total.toFixed(1)})`);
-  if (y.attended >= 45) out.push('練球全勤獎');
+  if (y.attended >= 47) out.push('練球全勤獎');
   if (p.rapport >= 72) out.push('年度人緣王');
   if (y.finish === '冠軍') out.push('聯賽冠軍');
   return out;
@@ -40,7 +40,7 @@ export function finalScore(s) {
     field: Math.round(w.total * 4 + c.champs * 3 + c.awards.length * 1.5),
     gear: Math.round(Math.min(40, gloves.length * 2) + Math.min(30, bats.length * 1.5) + (bestG + 1) * 5 + (bestB + 1) * 4),
     family: (married ? 20 : p.partner ? 6 : 0) + p.kids.length * 8 - (p.divorced || 0) * 12
-      + (p.partner ? Math.round((p.partner.aff - 50) / 5) : 0),
+      + (p.partner ? Math.round((p.partner.aff - 50) / 5) : 0) - (p.threads || 0) * 10,
     team: Math.round((p.rapport - 40) / 3) - (p.shuoshuo ? 20 : 0) - (p.vibe || 0),
     body: -chronic.length * 6 - Math.min(10, p.injuries.length - chronic.length),
   };
@@ -76,6 +76,8 @@ export function careerTitles(s) {
   if (p.shuoshuo) t.push('說說哥');
   if ((p.vibe || 0) >= 6) t.push('氣氛隊友');
   if (p.divorced) t.push('為棒球犧牲家庭的男人');
+  if (p.threads) t.push('Threads 公審男主角');
+  if ((p.runners || []).length >= 4) t.push('河堤跑團團長');
   if (f.kids >= 3) t.push('自組一支球隊中');
   if (c.practices >= 700) t.push('練球鐵人');
   if (f.chronic.length >= 2) t.push('全身是傷的戰士');

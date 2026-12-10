@@ -2,7 +2,7 @@
   "name": "pangkiulife",
   "private": true,
   "type": "module",
-  "description": "乙組棒球人生模擬器 (靈感來自 LeoGGcat/yakyulife)",
+  "description": "美樂鷹棒球人生模擬器 (靈感來自 LeoGGcat/yakyulife)",
   "license": "CC-BY-NC-4.0",
   "scripts": {
     "test": "node --test \"tests/*.test.mjs\"",

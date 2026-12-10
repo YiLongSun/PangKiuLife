@@ -12,7 +12,7 @@
 //   when(s): 出現條件 (可省略), weight: 出現權重 (預設 1)
 //   choices: 選項. 每個選項:
 //     label: 按鈕文字, odds: 成功率 (0~1 的數字, 或 (s)=>數字)
-//     good / bad: { fx: {...}, msg: '結果文字' }
+//     good / bad: { fx: {...}, msg: '結果文字', solo: '單身時的結果文字 (msg 有提到另一半時要寫)' }
 //
 // fx 可以用的欄位:
 //   mood 心情, career 事業, aff 感情, rapport 隊友感情, pts 練球點數
@@ -29,8 +29,8 @@ const gfOk = (s) => (s.p.partner ? 0.1 + s.p.partner.aff / 140 : 0.5);
 const isJob = (id) => (s) => s.p.jobId === id;
 const hasPartner = (s) => !!s.p.partner;
 const married = (s) => !!(s.p.partner && s.p.partner.married);
-const babyUnder1 = (s) => s.p.kids.some((y) => s.year - y < 1);
-const kidSchool = (s) => s.p.kids.some((y) => s.year - y >= 4 && s.year - y <= 12);
+const babyUnder1 = (s) => !!s.p.partner && s.p.kids.some((y) => s.year - y < 1);
+const kidSchool = (s) => !!s.p.partner && s.p.kids.some((y) => s.year - y >= 4 && s.year - y <= 12);
 
 export const EVENTS = [
   // ========== 練球 (週六) ==========
@@ -38,7 +38,7 @@ export const EVENTS = [
     id: 'pr-batting', cat: 'practice', title: '週六打擊練習',
     text: '今天餵球的是 {mate}, 球速忽快忽慢, 你決定...',
     choices: [
-      { label: '練到天黑, 加練 100 球', odds: 0.4, good: { fx: { pts: 4, ab: { con: 1 }, aff: -6 }, msg: '揮棒軌跡越來越順, 但回家晚了兩小時, {gf} 臉很臭.' }, bad: { fx: { pts: 1, aff: -6, injury: { name: '手腕扭傷', weeks: 3 } }, msg: '練太兇, 手腕扭到, 還被念不顧家.' } },
+      { label: '練到天黑, 加練 100 球', odds: 0.4, good: { fx: { pts: 4, ab: { con: 1 }, aff: -6 }, msg: '揮棒軌跡越來越順, 但回家晚了兩小時, {gf} 臉很臭.', solo: '揮棒軌跡越來越順, 回家累到直接睡在沙發.' }, bad: { fx: { pts: 1, aff: -6, injury: { name: '手腕扭傷', weeks: 3 } }, msg: '練太兇, 手腕扭到, 還被念不顧家.', solo: '練太兇, 手腕扭到了.' } },
       { label: '照表操課', odds: 0.65, good: { fx: { pts: 2, mood: -2 }, msg: '穩穩地練完一輪, 只是有點無聊.' }, bad: { fx: { mood: -5 }, msg: '今天手感很差, 什麼都打不到.' } },
       { label: '邊打邊聊天', odds: 0.75, good: { fx: { pts: 1, rapport: 4, ab: { con: -1 } }, msg: '跟大家聊得很開心, 但揮棒越來越隨便.' }, bad: { fx: { rapport: -4, mood: -3 }, msg: '被隊長當眾念: "要聊去旁邊聊."' } },
     ],
@@ -86,7 +86,7 @@ export const EVENTS = [
     choices: [
       { label: '照練不誤', odds: 0.45, good: { fx: { pts: 3, mood: -4 }, msg: '練完整個人曬成黑炭.' }, bad: { fx: { missPractice: 2, mood: -6 }, msg: '中暑了, 在家躺了兩週.' } },
       { label: '找陰影練揮棒', odds: 0.7, good: { fx: { pts: 1, rapport: -2 }, msg: '有練到, 但被說在偷懶.' }, bad: { fx: { rapport: -4 }, msg: '陰影下的位置被 {mate} 搶走了.' } },
-      { label: '請假在家吹冷氣', odds: 0.75, good: { fx: { mood: 4, aff: 3, rapport: -4 }, msg: '跟 {gf} 在家看電影, 群組照片裡大家都很慘.' }, bad: { fx: { rapport: -8 }, msg: '"今天沒來的人下週接 100 顆滾地球."' } },
+      { label: '請假在家吹冷氣', odds: 0.75, good: { fx: { mood: 4, aff: 3, rapport: -4 }, msg: '跟 {gf} 在家看電影, 群組照片裡大家都很慘.', solo: '在家追劇, 群組照片裡大家都很慘.' }, bad: { fx: { rapport: -8 }, msg: '"今天沒來的人下週接 100 顆滾地球."' } },
     ],
   },
 
@@ -123,9 +123,9 @@ export const EVENTS = [
     id: 'gm-postgame', cat: 'game', title: '賽後檢討', weight: 1.5,
     text: '今天輸得很難看, 大家在休息區收裝備, 沒人說話.',
     choices: [
-      { label: '精神喊話: 下週打回來!', odds: talkOdds, good: { fx: { rapport: 10, aff: -3 }, msg: '大家約好下週提早一小時來加練. 你得跟 {gf} 解釋.' }, bad: { fx: { rapport: -10 }, msg: '"你今天也沒打好啊." 場面更僵了.' } },
-      { label: '揪吃宵夜搞氣氛', odds: jokeOdds, good: { fx: { rapport: 6, mood: 4, aff: -5, vibe: 1 }, msg: '一盤鹽酥雞, 煩惱都忘了. 回家已經十二點, {gf} 沒睡.' }, bad: { fx: { rapport: -3, aff: -6, vibe: 1 }, msg: '沒人要去. "輸球還在搞氣氛喔?" 回家還被問怎麼那麼晚.' } },
-      { label: '默默回家', odds: 0.75, good: { fx: { aff: 4, rapport: -4 }, msg: '早點回家陪家人, 群組在檢討的時候你已讀不回.' }, bad: { fx: { rapport: -8 }, msg: '有人在群組說: "輸了就跑最快."' } },
+      { label: '精神喊話: 下週打回來!', odds: talkOdds, good: { fx: { rapport: 10, aff: -3 }, msg: '大家約好下週提早一小時來加練. 你得跟 {gf} 解釋.', solo: '大家約好下週提早一小時來加練.' }, bad: { fx: { rapport: -10 }, msg: '"你今天也沒打好啊." 場面更僵了.' } },
+      { label: '揪吃宵夜搞氣氛', odds: jokeOdds, good: { fx: { rapport: 6, mood: 4, aff: -5, vibe: 1 }, msg: '一盤鹽酥雞, 煩惱都忘了. 回家已經十二點, {gf} 沒睡.', solo: '一盤鹽酥雞, 煩惱都忘了. 回家已經十二點.' }, bad: { fx: { rapport: -3, aff: -6, vibe: 1 }, msg: '沒人要去. "輸球還在搞氣氛喔?" 回家還被問怎麼那麼晚.', solo: '沒人要去. "輸球還在搞氣氛喔?"' } },
+      { label: '默默回家', odds: 0.75, good: { fx: { aff: 4, rapport: -4 }, msg: '早點回家陪家人, 群組在檢討的時候你已讀不回.', solo: '早點回家休息, 群組在檢討的時候你已讀不回.' }, bad: { fx: { rapport: -8 }, msg: '有人在群組說: "輸了就跑最快."' } },
     ],
   },
   {
@@ -161,7 +161,7 @@ export const EVENTS = [
     id: 'ln-gear', cat: 'line', title: '群組裡的新裝備', weight: 2,
     text: '{mate} 貼了一張新款手套的圖: "這個配色也太帥了吧, 要不要一起團購?"',
     choices: [
-      { label: '回 "買!"', odds: 0.85, good: { fx: { rapport: 4, mood: 2, promise: 1 }, msg: '大家跟著喊買. (要記得真的去買, 喊了五次以上都沒買會被唾棄)' }, bad: { fx: { promise: 1, aff: -4 }, msg: '{gf} 剛好看到你的手機: "又要買?"' } },
+      { label: '回 "買!"', odds: 0.85, good: { fx: { rapport: 4, mood: 2, promise: 1 }, msg: '大家跟著喊買. (要記得真的去買, 喊了五次以上都沒買會被唾棄)' }, bad: { fx: { promise: 1, aff: -4 }, msg: '{gf} 剛好看到你的手機: "又要買?"', solo: '喊完才發現這個月預算已經見底.' } },
       { label: '嗆: "不買就是說說哥"', odds: (s) => (s.p.shuoshuo ? 0.05 : s.p.promises + (s.p.promisesOld || 0) > 0 ? 0.25 : 0.7), good: { fx: { rapport: 6, promise: 1 }, msg: '一堆人被你激到. 不過說出口了, 你自己也得買.' }, bad: { fx: { rapport: -10 }, msg: '有人回: "你上次說要買的那支呢?"' } },
       { label: '已讀不回', odds: 0.7, good: { fx: { rapport: -2 }, msg: '錢包保住了, 但大家覺得你很冷.' }, bad: { fx: { rapport: -5 }, msg: '{mate} 標記你: "@{me} 你也要一個吧?" 你還是沒回.' } },
     ],
@@ -179,7 +179,7 @@ export const EVENTS = [
     id: 'ln-vote', cat: 'line', title: '群組投票',
     text: '總務發起投票: 今年要不要訂新球衣? 一套 2500.',
     choices: [
-      { label: '投 "要", 還提議加名字刺繡', odds: 0.65, good: { fx: { rapport: 6, mood: 4, aff: -3 }, msg: '新球衣超帥. {gf}: "你衣櫃還塞得下嗎?"' }, bad: { fx: { rapport: -3, aff: -3 }, msg: '刺繡被說太浮誇, 錢還是照付.' } },
+      { label: '投 "要", 還提議加名字刺繡', odds: 0.65, good: { fx: { rapport: 6, mood: 4, aff: -3 }, msg: '新球衣超帥. {gf}: "你衣櫃還塞得下嗎?"', solo: '新球衣超帥, 但衣櫃快塞不下了.' }, bad: { fx: { rapport: -3, aff: -3 }, msg: '刺繡被說太浮誇, 錢還是照付.' } },
       { label: '投 "不要", 錢要留給手套', odds: 0.5, good: { fx: { rapport: -2 }, msg: '少數服從多數, 你還是得穿新球衣.' }, bad: { fx: { rapport: -6 }, msg: '"就你最小氣." 被截圖流傳.' } },
     ],
   },

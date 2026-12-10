@@ -47,7 +47,7 @@
 ```bash
 git init
 git add .
-git commit -m "第一版: 乙組棒球人生模擬器"
+git commit -m "第一版: 美樂鷹棒球人生模擬器"
 git branch -M main
 git remote add origin https://github.com/你的帳號/pangkiulife.git
 git push -u origin main

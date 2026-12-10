@@ -48,7 +48,7 @@ function seg(el, items, value, onPick) {
 const SHORT_POS = { C: '捕手', SS: '游擊', '2B': '二壘', CF: '中外野', '3B': '三壘', RF: '右外野', LF: '左外野', '1B': '一壘' };
 
 function initStart() {
-  $('start-sub').textContent = `${TEAM.city}${TEAM.name} · 棒球人生模擬器`;
+  $('start-sub').textContent = `${TEAM.city}乙組 · 棒球人生模擬器`;
   const pos = POSITIONS.map((p) => ({ v: p.id, label: SHORT_POS[p.id] || p.name }));
   seg($('seg-pos1'), pos, 'SS');
   seg($('seg-pos2'), pos, '2B');
@@ -133,6 +133,8 @@ function lifeHtml() {
     <div class="sec-h">生活</div>
     ${kv('感情', love)}
     ${p.kids.length ? kv('小孩', `${p.kids.length} 個`) : ''}
+    ${(p.runners || []).length ? kv('🏃 跑友', esc(p.runners.join(', '))) : ''}
+    ${p.threads ? kv('🧵 Threads 公審', `<span class="bad">${p.threads} 次</span>`) : ''}
     ${kv('棒球預算', `${p.budget.toLocaleString()} 元`)}
     ${kv('🧤 手套', `${gloves.length} 個 (最高 ${best(gloves)})`)}
     ${kv('🏏 球棒', `${bats.length} 支 (最高 ${best(bats)})`)}

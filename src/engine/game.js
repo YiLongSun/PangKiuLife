@@ -2,9 +2,9 @@
 //
 // 節奏: 一年 = 一回合, 一年分成四季 (每季 3 個月, 13 個週六 + 13 個週日). 每年依序:
 //   年初   → 預算入帳, 老化 → 出賽定位 (二刀流/投/野)
-//   每一季 → (第 1, 3 季逛運動用品店) → 平日晚上 → 事件卡: 週六練球, 週日比賽, LINE 群, 生活
-//            → 練球結算 + 練球骰 → 這一季的比賽 (5 場聯賽 + 隊內賽)
-//   第 2 季 → 感情/家庭大事 (相遇, 求婚, 生小孩)
+//   每一季 → (第 1, 3 季: 運動用品店 + 選平日晚上, 維持半年) → 2 張事件卡 (週末 1 張, 平日 1 張)
+//            → 感情 (認識跑友, 交往, 出軌...) → 練球結算 + 擲練球骰 (第 2, 4 季分配) → 這一季的比賽
+//   第 2 季 → 求婚, 生小孩
 //   年末   → 賽季結算, 尾牙抽獎, 隊內獎項, 年紀 +1 → 繼續或引退 (最多到 45 歲)
 //
 // 感情與隊友感情有門檻 (見 THRESH): 低於第一個門檻, 每季會隨機影響練球或比賽;
@@ -108,7 +108,7 @@ export function answer(s, idx) {
 // ============ 年初 ============
 function startYear(s) {
   s.y = {
-    q: 0, cards: [], bought: [], attended: 0, practiceRate: 0, stats: emptyStats(), table: null, opps: null,
+    q: 0, cards: [], bought: [], dice: [], evening: null, attended: 0, practiceRate: 0, stats: emptyStats(), table: null, opps: null,
     record: null, finish: null, awards: [], missedGames: 0, hurt: 0, highlights: [],
     missPractice: 0, missGame: 0, injuryWeeks: 0,
   };
@@ -116,9 +116,10 @@ function startYear(s) {
   for (let q = 1; q <= QUARTERS; q++) {
     qs.push('qStart');
     if (q === 1 || q === 3) qs.push('shop');
-    qs.push('evening', 'card:practice', 'card:game', 'card:line', 'card:life');
-    if (q === 2) qs.push('love');
-    qs.push('practice', 'alloc', 'games');
+    // 每季 2 張事件卡: 一張週末 (練球或比賽), 一張平日 (LINE 群或生活)
+    qs.push('evening', 'card:weekend', 'card:weekday', 'love', 'practice');
+    if (q === 2 || q === 4) qs.push('alloc'); // 練球骰半年分配一次
+    qs.push('games');
   }
   s.queue = ['yearStart', 'role', ...qs, 'seasonEnd', 'yearEnd'];
 }
@@ -187,8 +188,17 @@ const STEPS = {
   },
 
   evening(s) {
-    if (s.y.grounded) return;
-    ask(s, 'evening', '這一季的平日晚上', '下班後的時間, 這三個月主要拿來...', EVENINGS.map((e) => ({ label: e.name, sub: e.desc })));
+    const y = s.y, p = s.p;
+    if (y.grounded) return;
+    // 平日晚上半年選一次; 第 2, 4 季延續上一季的選擇 (上一季被禁足就重選)
+    if ((y.q === 2 || y.q === 4) && y.evening) {
+      const ev = EVENINGS.find((e) => e.id === y.evening);
+      p.evening = ev.id;
+      const txt = applyFx(s, eveningFx(s, ev));
+      log(s, 'act', `🌙 平日晚上 (延續): ${eveningName(s, ev)}${txt ? ` · ${txt}` : ''}`);
+      return;
+    }
+    ask(s, 'evening', '這半年的平日晚上', '下班後的時間, 接下來六個月主要拿來...', EVENINGS.map((e) => ({ label: eveningName(s, e), sub: eveningDesc(s, e) })));
   },
 
   shop(s) {
@@ -198,39 +208,69 @@ const STEPS = {
     showShop(s);
   },
 
-  'card:practice': (s) => { if (!s.y.grounded) drawCard(s, 'practice'); },
-  'card:game': (s) => { if (!s.y.grounded) drawCard(s, 'game'); },
-  'card:line': (s) => drawCard(s, 'line'),
-  'card:life': (s) => drawCard(s, 'life'),
+  'card:weekend': (s) => { if (!s.y.grounded) drawCard(s, rngOf(s).chance(0.5) ? 'practice' : 'game'); },
+  'card:weekday': (s) => drawCard(s, rngOf(s).chance(0.45) ? 'line' : 'life'),
 
+  // 感情: 每季都可能認識新的跑友. 跑友不影響感情與心情, 可以有很多個; 要當女友才會.
+  // 有另一半還偷偷跟跑友約, 就是出軌; 被抓到會在 Threads 被公審.
   love(s) {
     const rng = rngOf(s);
-    const p = s.p;
+    const p = s.p, y = s.y;
     const pt = p.partner;
+    p.runners = p.runners || [];
+    const was = s.stage;
     s.stage = '感情與家庭';
-    if (!pt && p.age < 40 && rng.chance(0.4)) {
-      const pool = PARTNERS.filter((n) => !p.exes.includes(n));
-      if (!pool.length) return;
-      const name = rng.pick(pool);
-      ask(s, 'meet', '💘 命運的相遇', `朋友的聚會上, 你認識了 ${name}. 你們聊得很投機.`, [
-        { label: '鼓起勇氣約她出去', sub: '成功率看你的心情' },
-        { label: '算了, 專心打球', sub: '' },
-      ], { name });
-      return;
+    // 出軌中: 每季都有機會被抓包
+    if (p.affair) {
+      if (rng.chance(0.3)) { caught(s); return; }
+      if (!pt) p.affair = null;
     }
-    if (pt && !pt.married && p.age >= 28 && p.age <= 32 && pt.aff >= 45 && rng.chance(0.65)) {
+    // 求婚 / 生小孩: 一年一次 (第 2 季)
+    if (y.q === 2 && pt && !pt.married && p.age >= 28 && p.age <= 32 && pt.aff >= 45 && rng.chance(0.65)) {
       ask(s, 'propose', '💍 要求婚嗎?', `你和 ${pt.name} 在一起一段時間了. 口袋裡的戒指盒已經放了好幾週.`, [
         { label: '求婚!', sub: `成功率約 ${Math.round(Math.min(95, pt.aff + 10))}%` },
         { label: '再等等', sub: '30 歲之後的窗口會越來越小' },
       ]);
       return;
     }
-    if (pt && pt.married && p.age < 35 && rng.chance(0.4)) {
+    if (y.q === 2 && pt && pt.married && p.age < 35 && rng.chance(0.4)) {
       ask(s, 'baby', '👶 家庭計畫', `${pt.name} 問你: "我們要不要再多一個家人?"`, [
         { label: '好啊, 來生!', sub: '寶寶 1 歲前會大幅減少練球與比賽時間' },
         { label: '再等等', sub: '' },
       ]);
+      return;
     }
+    // 跑友約你
+    if (p.runners.length && !p.affair && rng.chance(pt ? 0.2 : 0.3)) {
+      const name = rng.pick(p.runners);
+      if (!pt) {
+        ask(s, 'runner', '🏃 跑友的邀約', `跑友 ${name} 約你週末一起去河堤夜跑, 跑完還想去吃宵夜.`, [
+          { label: '告白, 想當男女朋友', sub: `成功率約 ${Math.round(clamp(0.3 + p.mood / 200, 0.1, 0.8) * 100)}%. 成功後感情開始影響你` },
+          { label: '繼續當跑友就好', sub: '沒有感情問題' },
+          { label: '慢慢淡掉', sub: '少一個跑友' },
+        ], { name });
+      } else {
+        ask(s, 'tempt', '📱 深夜的訊息', `跑友 ${name} 傳來: "今晚要不要一起跑步?" ${pt.name} 在旁邊滑手機.`, [
+          { label: '偷偷赴約 (出軌)', sub: '心情變好, 但每季有 30% 會被抓包, 在 Threads 被公審' },
+          { label: '說自己有另一半了, 慢慢淡出', sub: '少一個跑友' },
+          { label: '已讀不回', sub: '' },
+        ], { name });
+      }
+      return;
+    }
+    // 認識新的女生 (一入隊就有可能)
+    if (p.age < 42 && rng.chance(0.3)) {
+      const pool = PARTNERS.filter((n) => !p.exes.includes(n) && !p.runners.includes(n) && (!pt || pt.name !== n));
+      if (!pool.length) { s.stage = was; return; }
+      const name = rng.pick(pool);
+      const where = rng.pick(['朋友的聚會上', '河堤夜跑的時候', '打擊場隔壁的打擊區', '球場旁邊的便利商店', '健身房']);
+      const opts = [{ label: '加 LINE 當跑友', sub: '跑友不影響感情與心情, 可以有很多個' }];
+      if (!pt) opts.push({ label: '直接約她出去', sub: `成功率約 ${Math.round(clamp(0.35 + p.mood / 200, 0.1, 0.85) * 100)}%. 成功就是女友` });
+      opts.push({ label: '算了, 專心打球', sub: '' });
+      ask(s, 'meet', '💘 命運的相遇', `${where}, 你認識了 ${name}. 你們聊得很投機.${pt ? ` (你已經有 ${pt.name} 了...)` : ''}`, opts, { name, direct: !pt });
+      return;
+    }
+    s.stage = was;
   },
 
   // 這一季的週六練球 (13 次) + 練球骰
@@ -238,7 +278,6 @@ const STEPS = {
     const rng = rngOf(s);
     const p = s.p, y = s.y, job = jobOf(p);
     const sr = (x) => Math.floor(x + rng.R()); // 隨機四捨五入
-    y.dice = [];
     if (y.grounded) {
       y.qAttended = 0; y.qRate = 0;
       log(s, 'practice', `🧢 這一季被禁足, 週六練球出席 0/${Q_PRACTICES} 次.`);
@@ -299,6 +338,7 @@ const STEPS = {
     if (y.pen.practice) { n--; mods.push('心不在焉 -1'); }
     n = Math.max(0, n);
     let newSix = 0;
+    const d0 = y.dice.length;
     for (let i = 0; i < n; i++) {
       const v = p.genius ? rng.ri(4, 6) : rng.ri(1, 6);
       y.dice.push({ v, label: '骰' });
@@ -307,8 +347,9 @@ const STEPS = {
     // 事件給的加練點數, 一半變成一顆 "加練" 骰
     if (p.pts > 0) { const v = Math.ceil(p.pts / 2); y.dice.push({ v, label: '加練' }); p.pts = 0; }
     log(s, 'practice', `🧢 週六練球出席 ${attended}/${Q_PRACTICES} 次${items.length ? ` (缺席: ${items.map(([nm, c]) => `${nm} ${c}`).join(', ')})` : ' (全勤!)'}.`);
-    const faces = y.dice.filter((d) => d.label === '骰').map((d) => DIE_FACE[d.v]).join(' ');
-    const bonus = y.dice.find((d) => d.label === '加練');
+    const mine = y.dice.slice(d0);
+    const faces = mine.filter((d) => d.label === '骰').map((d) => DIE_FACE[d.v]).join(' ');
+    const bonus = mine.find((d) => d.label === '加練');
     log(s, 'dice', `🎲 練球骰 ${n} 顆${mods.length ? ` (${mods.join(', ')})` : ''}${faces ? `: ${faces}` : ''}${bonus ? ` + 事件加練 ${bonus.v} 點` : ''}${newSix ? ` · 28 歲前的 6 累計 ${p.sixes}/5` : ''}`);
     if (!p.genius && p.sixes >= 5 && p.age < 28) {
       p.genius = true;
@@ -318,6 +359,7 @@ const STEPS = {
 
   alloc(s) {
     const dice = (s.y.dice || []).map((d) => ({ ...d, used: null }));
+    s.y.dice = [];
     if (!dice.length) return;
     s.prompt = { type: 'alloc', key: 'alloc', title: '分配練球骰', keys: trainableKeys(s.p.role), dice };
   },
@@ -334,20 +376,12 @@ const HANDLERS = {
     log(s, 'act', `🎯 今年定位: ${ROLES[i].name}`);
   },
   evening(s, i) {
-    const p = s.p;
-    p.evening = EVENINGS[i].id;
-    log(s, 'act', `🌙 平日晚上: ${EVENINGS[i].name}`);
+    const p = s.p, ev = EVENINGS[i];
+    p.evening = ev.id;
+    s.y.evening = ev.id;
+    log(s, 'act', `🌙 平日晚上 (半年): ${eveningName(s, ev)}`);
     // 每個選擇都有得有失
-    const fx = { ...EVENINGS[i].fx };
-    if (p.evening !== 'ot') fx.career = (fx.career || 0) - Math.round(jobOf(p).pressure);
-    if (p.evening === 'gym') {
-      p.gymYears += 1 / QUARTERS;
-      const rng = rngOf(s);
-      fx.ab = {};
-      if (rng.chance(0.4)) fx.ab.sta = 1;
-      if (rng.chance(0.4)) fx.ab.pow = 1;
-    }
-    const txt = applyFx(s, fx);
+    const txt = applyFx(s, eveningFx(s, ev));
     if (txt) log(s, 'info', `└ ${txt}`);
   },
   shop(s, i) {
@@ -385,16 +419,17 @@ const HANDLERS = {
     const p = s.p;
     if (i === 0) {
       const mate = mateName(s, rng);
+      const it = data.it, d = 3 + it.grade;
       if (p.shuoshuo) {
         p.rapport = clamp(p.rapport - 3, 0, 100);
-        log(s, 'line', `📱 你貼了新裝備, ${mate} 回: "說說哥終於買了喔?" 大家還是不太理你.`);
-      } else if (rng.chance(0.7)) {
-        p.rapport = clamp(p.rapport + 5, 0, 100);
+        log(s, 'line', `📱 你貼了新裝備, ${mate} 回: "說說哥終於買了喔?" 大家還是不太理你. (隊友感情 -3)`);
+      } else if (rng.chance(0.65)) {
+        p.rapport = clamp(p.rapport + d, 0, 100);
         p.mood = clamp(p.mood + 5, 0, 100);
-        log(s, 'line', `📱 群組炸鍋! ${mate}: "也太帥了吧!!" 一排羨慕的貼圖.`);
+        log(s, 'line', `📱 群組炸鍋! ${mate}: "也太帥了吧!!" 一排羨慕的貼圖. (隊友感情 +${d}, 心情 +5)`);
       } else {
-        p.rapport = clamp(p.rapport - 4, 0, 100);
-        log(s, 'line', `📱 ${mate} 回: "又在炫富." 群組安靜了五分鐘.`);
+        p.rapport = clamp(p.rapport - d, 0, 100);
+        log(s, 'line', `📱 ${mate} 回: "又在炫富." 群組安靜了五分鐘. (隊友感情 -${d})`);
       }
     }
     showShop(s);
@@ -407,21 +442,52 @@ const HANDLERS = {
     const res = ok || !c.bad ? c.good : c.bad;
     const fx = applyFx(s, res.fx || {});
     const tag = ok ? '✅ ' : '❌ ';
-    log(s, 'event', `${tag}${fill(s, c.label, data.mate)}: ${fill(s, res.msg, data.mate)}${fx ? ` (${fx})` : ''}`);
+    const msg = !s.p.partner && res.solo ? res.solo : res.msg;
+    log(s, 'event', `${tag}${fill(s, c.label, data.mate)}: ${fill(s, msg, data.mate)}${fx ? ` (${fx})` : ''}`);
   },
   meet(s, i, data) {
     const rng = rngOf(s);
     const p = s.p;
-    if (i === 1) { log(s, 'love', `你決定專心打球. ${data.name} 後來好像也沒再出現了.`); return; }
-    if (rng.chance(0.35 + p.mood / 200)) {
-      p.partner = { name: data.name, aff: 55, married: false, since: s.year };
-      log(s, 'love', `💕 成功了! 你和 ${data.name} 開始交往.`);
-      p.mood = clamp(p.mood + 10, 0, 100);
+    p.runners = p.runners || [];
+    const act = i === 0 ? 'runner' : data.direct && i === 1 ? 'date' : 'skip';
+    if (act === 'skip') { log(s, 'love', `你決定專心打球. ${data.name} 後來好像也沒再出現了.`); return; }
+    if (act === 'runner') {
+      p.runners.push(data.name);
+      log(s, 'love', `🏃 你和 ${data.name} 加了 LINE, 變成跑友. (目前跑友 ${p.runners.length} 個)`);
+      return;
+    }
+    if (rng.chance(clamp(0.35 + p.mood / 200, 0.1, 0.85))) {
+      startDating(s, data.name);
     } else {
       p.exes.push(data.name);
       log(s, 'love', `💔 ${data.name} 說: "你人很好, 但是..."`);
       p.mood = clamp(p.mood - 6, 0, 100);
     }
+  },
+  runner(s, i, data) {
+    const rng = rngOf(s);
+    const p = s.p;
+    if (i === 1) { log(s, 'love', `🏃 和 ${data.name} 跑了 10 公里, 吃完宵夜各自回家. 單純的跑友.`); return; }
+    p.runners = p.runners.filter((n) => n !== data.name);
+    if (i === 2) { log(s, 'love', `🏃 你和 ${data.name} 慢慢沒聯絡了.`); return; }
+    if (rng.chance(clamp(0.3 + p.mood / 200, 0.1, 0.8))) startDating(s, data.name);
+    else {
+      p.exes.push(data.name);
+      p.mood = clamp(p.mood - 6, 0, 100);
+      log(s, 'love', `💔 ${data.name}: "我們還是當跑友就好..." 後來連跑友都當不成了. (心情 -6)`);
+    }
+  },
+  tempt(s, i, data) {
+    const p = s.p;
+    if (i === 2) { log(s, 'love', `📱 你把手機翻過來, 假裝沒看到.`); return; }
+    if (i === 1) {
+      p.runners = p.runners.filter((n) => n !== data.name);
+      log(s, 'love', `📱 你回: "我有另一半了." ${data.name} 回了一個 OK 的貼圖.`);
+      return;
+    }
+    p.affair = data.name;
+    p.mood = clamp(p.mood + 6, 0, 100);
+    log(s, 'bad', `🤫 你跟 ${p.partner.name} 說要去練球, 其實是去找 ${data.name}. (心情 +6, 每季有 30% 會被抓包)`);
   },
   propose(s, i) {
     const rng = rngOf(s);
@@ -454,6 +520,52 @@ const HANDLERS = {
 
 // 高階以上 = 價格落在區間的 40% 以上
 const HIGH_END = (rng) => 0.4 + 0.6 * Math.pow(rng.R(), 1.4);
+
+function startDating(s, name) {
+  const p = s.p;
+  p.runners = (p.runners || []).filter((n) => n !== name);
+  p.partner = { name, aff: 55, married: false, since: s.year };
+  p.mood = clamp(p.mood + 10, 0, 100);
+  log(s, 'love', `💕 成功了! 你和 ${name} 開始交往. 從現在起, 感情會影響你的心情和球場表現. (心情 +10)`);
+}
+
+// 出軌被抓包: Threads 公審
+function caught(s) {
+  const p = s.p, pt = p.partner, who = p.affair;
+  p.affair = null;
+  p.runners = (p.runners || []).filter((n) => n !== who);
+  p.exes.push(who);
+  p.threads = (p.threads || 0) + 1;
+  p.mood = clamp(p.mood - 20, 0, 100);
+  p.rapport = clamp(p.rapport - 15, 0, 100);
+  if (!pt) { log(s, 'bad', `🧵 你和 ${who} 的事被發到 Threads, 全隊都看到了. (心情 -20, 隊友感情 -15)`); return; }
+  log(s, 'bad', `🧵 被抓包了! ${pt.name} 在 Threads 發了一篇長文公審你, 一天破萬讚, 連隊友都在分享. (心情 -20, 隊友感情 -15)`);
+  if (pt.married) {
+    pt.aff = clamp(pt.aff - 45, 0, 100);
+    log(s, 'bad', `💔 ${pt.name} 搬回娘家了. (感情 -45)`);
+  } else {
+    p.exes.push(pt.name);
+    p.partner = null;
+    log(s, 'bad', `💔 ${pt.name} 封鎖了你所有的帳號. 你們分手了.`);
+  }
+}
+
+// 平日晚上: 單身時不會出現另一半
+const eveningName = (s, e) => (e.id === 'love' && !s.p.partner ? '陪家人 / 朋友' : e.name);
+const eveningDesc = (s, e) => (s.p.partner ? e.desc : e.desc.replace(/,?\s*感情 [+-]\d+/g, '').replace(/,?\s*週末比較不用約會/, '').replace(/\/\s*$/, '').replace(/^\s*\/\s*/, '').trim() || '心情 +3');
+function eveningFx(s, e) {
+  const p = s.p, fx = { ...e.fx };
+  if (e.id === 'love' && !p.partner) fx.mood = (fx.mood || 0) + 3;
+  if (e.id !== 'ot') fx.career = (fx.career || 0) - Math.round(jobOf(p).pressure);
+  if (e.id === 'gym') {
+    p.gymYears += 1 / QUARTERS;
+    const rng = rngOf(s);
+    fx.ab = {};
+    if (rng.chance(0.4)) fx.ab.sta = 1;
+    if (rng.chance(0.4)) fx.ab.pow = 1;
+  }
+  return fx;
+}
 
 function showShop(s) {
   const y = s.y, p = s.p;

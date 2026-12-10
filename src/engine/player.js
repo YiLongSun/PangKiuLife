@@ -78,6 +78,9 @@ export function createPlayer(opts) {
     genius: false,     // 天才: 每顆骰至少 4 點
     vibe: 0,           // 氣氛隊友指數: 只會搞笑不會打球 (負面)
     divorced: 0,       // 離婚次數
+    runners: [],       // 跑友 (不影響感情與心情, 可以很多個)
+    affair: null,      // 正在偷偷約的跑友 (出軌)
+    threads: 0,        // 在 Threads 被公審的次數
   };
 }
 
