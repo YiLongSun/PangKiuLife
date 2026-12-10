@@ -64,3 +64,32 @@ test('存檔可以用 JSON 來回轉換', () => {
   answer(s, 0);
   assert.deepEqual(JSON.parse(JSON.stringify(s)), s);
 });
+
+test('事件選項依成功率由高到低排列', () => {
+  for (let i = 0; i < 30; i++) {
+    const s = newGame(OPTS, `order-${i}`);
+    let guard = 0;
+    while (s.phase !== 'ended' && guard++ < 300) {
+      const pr = s.prompt;
+      if (pr.type === 'alloc') { autoAlloc(s); finishAlloc(s); continue; }
+      if (pr.key === 'card') {
+        const v = pr.options.map((o) => (o.sub === '一定成功' ? 100 : parseInt(o.sub.match(/\d+/)[0], 10)));
+        for (let k = 1; k < v.length; k++) assert.ok(v[k - 1] >= v[k], `${pr.title}: ${v}`);
+      }
+      answer(s, pr.key === 'next' ? 0 : pr.options.findIndex((o) => !o.disabled));
+    }
+  }
+});
+
+test('練球骰: 每顆 1~6 點, 分配後全部用掉', () => {
+  const s = newGame(OPTS, 'dice');
+  let guard = 0;
+  while (s.prompt.type !== 'alloc' && guard++ < 50) answer(s, s.prompt.options.findIndex((o) => !o.disabled));
+  const dice = s.prompt.dice.filter((d) => d.label === '骰');
+  assert.ok(dice.length >= 1 && dice.length <= 9);
+  for (const d of dice) assert.ok(d.v >= 1 && d.v <= 6);
+  autoAlloc(s);
+  assert.ok(s.prompt.dice.every((d) => d.used));
+  finishAlloc(s);
+  assert.notEqual(s.prompt?.type, 'alloc');
+});

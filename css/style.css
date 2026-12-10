@@ -177,6 +177,14 @@ dialog h3 { margin-top: 0; }
 .alloc button b { font-size: 1.3rem; }
 .alloc button small { font-size: 0.68rem; color: var(--muted); }
 .pts { color: var(--accent); font-size: 1.2rem; }
+.dice { display: flex; flex-wrap: wrap; gap: 0.4rem; margin: 0.6rem 0; }
+.die { display: flex; flex-direction: column; align-items: center; min-width: 3.4rem; padding: 0.3rem 0.5rem; }
+.die b { font-size: 2rem; line-height: 1.1; }
+.die small { font-size: 0.7rem; color: var(--muted); }
+.die.on { border: 2px solid var(--accent); box-shadow: 0 0 0 3px rgba(200, 48, 44, 0.15); }
+.die.used { opacity: 0.35; }
+.alloc em { color: var(--win); font-style: normal; font-weight: 700; }
+.t-dice { font-weight: 700; color: #6a3d9a; }
 .score { display: flex; align-items: baseline; gap: 0.8rem; margin: 0.6rem 0; }
 .score span { font-weight: 700; color: var(--muted); }
 .score b { font-size: 2.6rem; font-weight: 900; color: var(--accent); font-variant-numeric: tabular-nums; }

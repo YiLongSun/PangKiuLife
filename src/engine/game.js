@@ -15,7 +15,7 @@ import { JOBS, ROLES, EVENINGS, POSITIONS } from '../data/jobs.js';
 import { EVENTS } from '../data/events.js';
 import { PARTNERS } from '../data/partners.js';
 import { GEAR, GRADES, SHOWOFF_PRICE, makeItem, itemName } from '../data/gear.js';
-import { createPlayer, spendPoint, trainableKeys, abCost, ageDecline, AB_NAMES, AB_MAX, batOvr, fieldOvr, pitchOvr } from './player.js';
+import { createPlayer, addPoints, trainableKeys, abCost, ageDecline, AB_NAMES, AB_MAX, batOvr, fieldOvr, pitchOvr } from './player.js';
 import { simulateGame, simulateOther, emptyStats, addStats, avg, era } from './match.js';
 import { warLine } from './war.js';
 import { seasonAwards, finalScore, careerTitles } from './awards.js';
@@ -207,23 +207,46 @@ const STEPS = {
     y.practiceRate = attended / SCHEDULE.practices;
     s.career.practices += attended;
 
-    let pts = attended * 0.45;
-    if (p.evening === 'cage') pts += 6;
-    if (p.role !== 'TW') pts *= 1.2; // 專心一邊練得比較快
-    pts = Math.round(pts);
-    p.pts += pts;
+    // 🎲 練球骰 (原作的骰子機制): 基本 3~6 顆 (35% / 40% / 20% / 5%), 再依練球出席增減
+    const r = rng.R();
+    let n = r < 0.35 ? 3 : r < 0.75 ? 4 : r < 0.95 ? 5 : 6;
+    const rate = y.practiceRate;
+    const mods = [];
+    if (rate >= 0.75) { n += 1; mods.push('練球認真 +1'); }
+    else if (rate < 0.2) { n -= 2; mods.push('幾乎沒來練 -2'); }
+    else if (rate < 0.4) { n -= 1; mods.push('練太少 -1'); }
+    if (p.evening === 'cage') { n += 1; mods.push('打擊場 +1'); }
+    if (p.role !== 'TW') { n += 1; mods.push('專心一邊 +1'); }
+    n = Math.max(1, n);
+    const dice = [];
+    let newSix = 0;
+    for (let i = 0; i < n; i++) {
+      const v = p.genius ? rng.ri(4, 6) : rng.ri(1, 6);
+      dice.push({ v, label: '骰' });
+      if (v === 6 && !p.genius && p.age < 28) { p.sixes++; newSix++; }
+    }
+    if (p.pts > 0) { dice.push({ v: p.pts, label: '加練' }); p.pts = 0; }
+    y.dice = dice;
     if (p.evening === 'gym') {
       p.gymYears++;
       p.ab.sta = clamp(p.ab.sta + 1, 20, AB_MAX);
       p.ab.pow = clamp(p.ab.pow + 1, 20, AB_MAX);
     }
-    log(s, 'practice', `🧢 今年週六練球出席 ${attended}/${SCHEDULE.practices} 次 (缺席: ${items.map(([n, c]) => `${n} ${c}`).join(', ')}). 獲得練球點數 ${pts} 點.`);
+    log(s, 'practice', `🧢 今年週六練球出席 ${attended}/${SCHEDULE.practices} 次 (缺席: ${items.map(([nm, c]) => `${nm} ${c}`).join(', ')}).`);
+    const faces = dice.filter((d) => d.label === '骰').map((d) => DIE_FACE[d.v]).join(' ');
+    const bonus = dice.find((d) => d.label === '加練');
+    log(s, 'dice', `🎲 練球骰 ${n} 顆${mods.length ? ` (${mods.join(', ')})` : ''}: ${faces}${bonus ? ` + 事件加練 ${bonus.v} 點` : ''}${newSix ? ` · 28 歲前的 6 累計 ${p.sixes}/5` : ''}`);
+    if (!p.genius && p.sixes >= 5 && p.age < 28) {
+      p.genius = true;
+      log(s, 'good', '🌟 隱藏素質解鎖: 天才! 28 歲前五度擲出 6, 從此每顆練球骰至少 4 點.');
+    }
     if (p.evening === 'gym') log(s, 'info', '🏋️ 健身成果: 體力 +1, 力量 +1');
   },
 
   alloc(s) {
-    if (s.p.pts <= 0) return;
-    s.prompt = { type: 'alloc', key: 'alloc', title: '分配練球成果', keys: trainableKeys(s.p.role) };
+    const dice = (s.y.dice || []).map((d) => ({ ...d, used: null }));
+    if (!dice.length) return;
+    s.prompt = { type: 'alloc', key: 'alloc', title: '分配練球骰', keys: trainableKeys(s.p.role), dice };
   },
 
   season(s) { playSeason(s); },
@@ -292,7 +315,7 @@ const HANDLERS = {
   card(s, i, data) {
     const rng = rngOf(s);
     const ev = EVENTS.find((e) => e.id === data.id);
-    const c = ev.choices[i];
+    const c = ev.choices[data.order ? data.order[i] : i];
     const odds = c.odds === undefined ? 1 : typeof c.odds === 'function' ? c.odds(s) : c.odds;
     const ok = rng.R() < odds;
     const res = ok || !c.bad ? c.good : c.bad;
@@ -362,14 +385,13 @@ function drawCard(s, cat) {
   const ev = rng.weighted(pool);
   used.push(ev.id);
   const mate = mateName(s, rng);
-  const pct = (c) => {
-    if (c.odds === undefined) return '';
-    const o = typeof c.odds === 'function' ? c.odds(s) : c.odds;
-    return `成功率 ${Math.round(clamp(o, 0, 1) * 100)}%`;
-  };
+  const oddsOf = (c) => (c.odds === undefined ? 1 : clamp(typeof c.odds === 'function' ? c.odds(s) : c.odds, 0, 1));
+  // 成功率高的選項排在上面 (一定成功的排最前面)
+  const order = ev.choices.map((c, i) => i).sort((a, b) => oddsOf(ev.choices[b]) - oddsOf(ev.choices[a]));
+  const pct = (c) => (c.odds === undefined ? '一定成功' : `成功率 ${Math.round(oddsOf(c) * 100)}%`);
   const catName = { practice: '練球', game: '比賽', line: 'LINE 群', life: '生活' }[cat];
   ask(s, 'card', `事件｜${catName}｜${ev.title}`, fill(s, ev.text, mate),
-    ev.choices.map((c) => ({ label: fill(s, c.label, mate), sub: pct(c) })), { id: ev.id, mate });
+    order.map((i) => ({ label: fill(s, ev.choices[i].label, mate), sub: pct(ev.choices[i]) })), { id: ev.id, mate, order });
 }
 
 const FX_NAMES = { mood: '心情', career: '事業', aff: '感情', rapport: '隊友感情', pts: '練球點數' };
@@ -407,29 +429,36 @@ function updateMood(s) {
   p.mood = clamp(Math.round(p.mood * 0.5 + target * 0.5), 0, 100);
 }
 
-// ============ 分配點數 (alloc prompt 期間由 UI 呼叫) ============
-export function allocPoint(s, k) {
-  if (!s.prompt || s.prompt.type !== 'alloc' || !s.prompt.keys.includes(k)) return false;
-  return spendPoint(s.p, k);
+// ============ 分配練球骰 (alloc prompt 期間由 UI 呼叫) ============
+// 和原作一樣: 一顆骰的點數整顆加到一項能力上
+export function allocDie(s, di, k) {
+  const pr = s.prompt;
+  if (!pr || pr.type !== 'alloc' || !pr.keys.includes(k)) return false;
+  const d = pr.dice[di];
+  if (!d || d.used) return false;
+  const up = addPoints(s.p, k, d.v);
+  d.used = k;
+  log(s, 'act', `🎲 ${d.label === '骰' ? DIE_FACE[d.v] : `加練 ${d.v} 點`} → ${AB_NAMES[k]}${up ? ` +${up} (${s.p.ab[k]})` : ' (累積進度)'}`);
+  return true;
 }
-// 自動分配 (給 "幫我配" 按鈕與測試用): 平均地加在目前最低的能力上
+// 自動分配 (給 "幫我分配" 按鈕與測試用): 每顆骰加在目前最低的能力上
 export function autoAlloc(s) {
-  if (!s.prompt || s.prompt.type !== 'alloc') return;
-  const keys = s.prompt.keys;
-  let guard = 0;
-  while (guard++ < 500) {
-    const cand = keys.filter((k) => s.p.ab[k] < AB_MAX && abCost(s.p.ab[k], k) <= s.p.pts);
-    if (!cand.length) break;
-    cand.sort((a, b) => s.p.ab[a] - s.p.ab[b]);
-    spendPoint(s.p, cand[0]);
-  }
+  const pr = s.prompt;
+  if (!pr || pr.type !== 'alloc') return;
+  pr.dice.forEach((d, i) => {
+    if (d.used) return;
+    const cand = pr.keys.filter((k) => s.p.ab[k] < AB_MAX).sort((a, b) => s.p.ab[a] - s.p.ab[b]);
+    if (cand.length) allocDie(s, i, cand[0]);
+  });
 }
 export function finishAlloc(s) {
   if (!s.prompt || s.prompt.type !== 'alloc') return s;
+  autoAlloc(s); // 沒分配的骰子自動分配
   s.prompt = null;
   run(s);
   return s;
 }
+export const DIE_FACE = ['', '⚀', '⚁', '⚂', '⚃', '⚄', '⚅'];
 
 // ============ 賽季 ============
 function playSeason(s) {

@@ -71,9 +71,27 @@ export function createPlayer(opts) {
     injuryWeeks: 0,    // 今年還要休幾週
     gymYears: 0,       // 累積健身年數
     form: 0.5,         // 上一季表現 0~1 (影響精神喊話之類的成功率)
-    pts: 0,            // 尚未分配的練球點數
-    carry: {},
+    pts: 0,            // 事件卡給的額外練球點數 (會變成一顆 "加練" 骰)
+    carry: {},         // 每項能力未滿一級的進度 (原作的進度槽)
+    sixes: 0,          // 28 歲前擲出 6 的次數, 累積 5 次解鎖天才
+    genius: false,     // 天才: 每顆骰至少 4 點
   };
+}
+
+// 把一顆骰的點數加到某能力 (原作的做法): 點數依成本曲線升級, 不足一級的部分存進進度槽.
+// 回傳升了幾級
+export function addPoints(p, k, v) {
+  if (!p.carry) p.carry = {};
+  let cur = p.ab[k], bud = v + (p.carry[k] || 0);
+  const start = cur;
+  while (cur < AB_MAX) {
+    const cost = abCost(cur, k);
+    if (bud < cost) break;
+    bud -= cost; cur++;
+  }
+  p.ab[k] = cur;
+  p.carry[k] = cur >= AB_MAX ? 0 : bud;
+  return cur - start;
 }
 
 // 分配一點到某能力 (回傳是否成功)

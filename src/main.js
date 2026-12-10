@@ -4,7 +4,7 @@ import { JOBS, POSITIONS, ROLES } from './data/jobs.js';
 import { PARTNERS } from './data/partners.js';
 import { GEAR, GRADES } from './data/gear.js';
 import { randomSeed } from './core/rng.js';
-import { newGame, answer, allocPoint, autoAlloc, finishAlloc, retire, jobOf, posName, shareText, SAVE_VERSION } from './engine/game.js';
+import { newGame, answer, allocDie, autoAlloc, finishAlloc, DIE_FACE, retire, jobOf, posName, shareText, SAVE_VERSION } from './engine/game.js';
 import { AB_NAMES, abCost, grade, pitchOvr, batOvr, fieldOvr, AB_MAX } from './engine/player.js';
 import { avg, era, ipText, fmt3 } from './engine/match.js';
 import { warLine } from './engine/war.js';
@@ -153,21 +153,39 @@ function renderActions() {
   box.querySelectorAll('[data-i]').forEach((b) => (b.onclick = () => act(() => answer(S, +b.dataset.i))));
 }
 
+let selDie = 0;
 function renderAlloc() {
-  const p = S.p, keys = S.prompt.keys;
+  const p = S.p, pr = S.prompt, keys = pr.keys;
+  const left = pr.dice.filter((d) => !d.used);
+  if (!pr.dice[selDie] || pr.dice[selDie].used) selDie = pr.dice.findIndex((d) => !d.used);
+  const sel = pr.dice[selDie];
   $('actions').innerHTML = `
-    <div class="event"><h3>🧢 分配練球成果</h3>
-      <p>剩餘點數 <b class="pts">${p.pts}</b>. 能力越高, 升級越貴 (球速/控球/變化球最貴).</p>
+    <div class="event"><h3>🎲 分配練球骰</h3>
+      <p>${left.length ? `先點一顆骰, 再點要加的能力. 整顆骰的點數會加到同一項能力 (和原作一樣). 能力越高升級越貴, 不滿一級的點數會存在進度槽.` : '骰子都分配完了!'}</p>
+      <div class="dice">${pr.dice.map((d, i) => `
+        <button class="die ${i === selDie ? 'on' : ''} ${d.used ? 'used' : ''}" data-d="${i}" ${d.used ? 'disabled' : ''} title="${d.label} ${d.v} 點">
+          <b>${d.label === '骰' ? DIE_FACE[d.v] : '+' + d.v}</b><small>${d.used ? AB_NAMES[d.used] : d.label === '骰' ? d.v + ' 點' : '加練'}</small>
+        </button>`).join('')}
+      </div>
       <div class="alloc">${keys.map((k) => {
-        const cost = abCost(p.ab[k], k);
-        const can = p.ab[k] < AB_MAX && cost <= p.pts;
-        return `<button data-k="${k}" ${can ? '' : 'disabled'}><span>${AB_NAMES[k]}</span><b class="g g-${grade(p.ab[k])}">${p.ab[k]}</b><small>+1 需 ${cost} 點</small></button>`;
+        const cost = abCost(p.ab[k], k), carry = (p.carry && p.carry[k]) || 0;
+        const can = sel && !sel.used && p.ab[k] < AB_MAX;
+        const gain = can ? previewGain(p, k, sel.v) : 0;
+        return `<button data-k="${k}" ${can ? '' : 'disabled'}><span>${AB_NAMES[k]}</span><b class="g g-${grade(p.ab[k])}">${p.ab[k]}</b><small>進度 ${carry}/${cost}${gain ? ` · <em>+${gain}</em>` : ''}</small></button>`;
       }).join('')}</div>
-      <div class="btns"><button id="al-auto">幫我平均分配</button><button class="primary" id="al-done">完成${p.pts ? ' (剩下的點數留到明年)' : ''}</button></div>
+      <div class="btns"><button id="al-auto" ${left.length ? '' : 'disabled'}>幫我分配剩下的骰</button><button class="primary" id="al-done">完成${left.length ? ' (剩下的骰自動分配)' : ''}</button></div>
     </div>`;
-  $('actions').querySelectorAll('[data-k]').forEach((b) => (b.onclick = () => { allocPoint(S, b.dataset.k); save(); renderStatus(); renderAlloc(); }));
-  $('al-auto').onclick = () => { autoAlloc(S); save(); renderStatus(); renderAlloc(); };
+  $('actions').querySelectorAll('[data-d]').forEach((b) => (b.onclick = () => { selDie = +b.dataset.d; renderAlloc(); }));
+  $('actions').querySelectorAll('[data-k]').forEach((b) => (b.onclick = () => { allocDie(S, selDie, b.dataset.k); save(); renderStatus(); renderLog(); renderAlloc(); }));
+  $('al-auto').onclick = () => { autoAlloc(S); save(); renderStatus(); renderLog(); renderAlloc(); };
   $('al-done').onclick = () => act(() => finishAlloc(S));
+}
+
+// 預覽: 這顆骰加到這項能力會升幾級
+function previewGain(p, k, v) {
+  let cur = p.ab[k], bud = v + ((p.carry && p.carry[k]) || 0);
+  while (cur < AB_MAX && bud >= abCost(cur, k)) { bud -= abCost(cur, k); cur++; }
+  return cur - p.ab[k];
 }
 
 function renderEnding() {
