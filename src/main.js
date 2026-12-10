@@ -5,8 +5,15 @@ import { JOBS, POSITIONS, ROLES } from './data/jobs.js';
 import { PARTNERS } from './data/partners.js';
 import { GEAR, GRADES } from './data/gear.js';
 import { randomSeed } from './core/rng.js';
-import { newGame, answer, allocDie, autoAlloc, finishAlloc, retire, jobOf, posName, shareText, SAVE_VERSION } from './engine/game.js';
+import { newGame, answer, allocDie, autoAlloc, finishAlloc, retire, jobOf, posName, shareText, SAVE_VERSION, THRESH } from './engine/game.js';
 import { AB_NAMES, abCost, grade, pitchOvr, batOvr, fieldOvr, AB_MAX } from './engine/player.js';
+
+// 球技: 依今年的出賽定位, 把能力 (20~80) 換算成 0~100
+function skillOf(p) {
+  const bat = batOvr(p) * 0.75 + fieldOvr(p) * 0.25, pit = pitchOvr(p);
+  const v = p.role === 'P' ? pit : p.role === 'F' ? bat : Math.max(bat, pit) * 0.7 + Math.min(bat, pit) * 0.3;
+  return Math.round(Math.max(0, Math.min(100, ((v - 20) / 60) * 100)));
+}
 import { avg, era, ipText, fmt3 } from './engine/match.js';
 import { warLine } from './engine/war.js';
 
@@ -94,7 +101,7 @@ function renderBoard() {
   if (p.shuoshuo) chips.push('<span class="chip bad">說說哥</span>');
   $('bd-role').innerHTML = chips.join('');
   const ended = S.phase === 'ended';
-  $('bd-team').innerHTML = `<span class="lbl">${esc(jobOf(p).name)}</span><span class="row"><span class="nm">${TEAM.name}</span><span class="badge">${ended ? '引退' : `第 ${S.year} 季`}</span></span>`;
+  $('bd-team').innerHTML = `<span class="lbl">${esc(jobOf(p).name)}</span><span class="row"><span class="nm">${TEAM.name}</span><span class="badge">${ended ? '引退' : `第 ${(S.y && S.y.q) || 1} 季`}</span></span>`;
   $('bd-age').textContent = p.age;
   $('bd-year').textContent = yearOf(S.year);
   $('bd-war').textContent = w.avg.toFixed(1);
@@ -102,7 +109,8 @@ function renderBoard() {
   if ($('board').classList.contains('detail-open')) renderDetail();
 }
 
-const meter = (k, v, cls = '') => `<div class="meter ${cls} ${v < 25 ? 'warn' : ''}"><span class="k">${k}</span><span class="bar"><i style="width:${v}%"></i></span><span class="v">${v}</span></div>`;
+// 狀態條. marks = 門檻 (低於第一個門檻會變紅)
+const meter = (k, v, cls = '', marks = []) => `<div class="meter ${cls} ${marks.length ? (v < marks[0] ? 'warn' : '') : v < 25 ? 'warn' : ''}"><span class="k">${k}</span><span class="bar"><i style="width:${v}%"></i>${marks.map((m) => `<em style="left:${m}%"></em>`).join('')}</span><span class="v">${v}</span></div>`;
 const kv = (k, v) => `<div class="kv"><span class="k">${k}</span><span class="v">${v}</span></div>`;
 
 function abHtml() {
@@ -120,7 +128,8 @@ function lifeHtml() {
   const chronic = p.injuries.filter((x) => x.chronic).map((x) => x.name);
   const unpaid = p.promises + (p.promisesOld || 0);
   return `<div class="sec-h">人生</div>
-    ${meter('心情', p.mood)}${meter('事業', p.career)}${meter('隊友感情', p.rapport)}${pt ? meter('感情', pt.aff, 'love') : ''}
+    ${meter('球技', skillOf(p), 'skill')}${meter('心情', p.mood)}${meter('事業', p.career)}${meter('隊友感情', p.rapport, '', [THRESH.rap1])}${pt ? meter('感情', pt.aff, 'love', [THRESH.aff1, THRESH.aff2]) : ''}
+    <p class="thresh-note">隊友感情 &lt; ${THRESH.rap1}, 感情 &lt; ${THRESH.aff1}: 每季可能影響練球或比賽. 感情 &lt; ${THRESH.aff2}: 整季禁足.</p>
     <div class="sec-h">生活</div>
     ${kv('感情', love)}
     ${p.kids.length ? kv('小孩', `${p.kids.length} 個`) : ''}
@@ -182,7 +191,7 @@ function yearBlock(y) {
   blk = document.createElement('section');
   blk.className = 'yr-block';
   blk.id = `yr-${y}`;
-  blk.innerHTML = `<div class="yr-head"><span class="caret"></span>${yearOf(y)} 年 · ${START_AGE + y - 1} 歲 · 第 ${y} 季</div><div class="yr-body"></div>`;
+  blk.innerHTML = `<div class="yr-head"><span class="caret"></span>${yearOf(y)} 年 · ${START_AGE + y - 1} 歲 · 第 ${y} 年</div><div class="yr-body"></div>`;
   blk.firstChild.onclick = () => blk.classList.toggle('collapsed');
   $('log').appendChild(blk);
   return blk;

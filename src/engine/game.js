@@ -1,11 +1,14 @@
 // 遊戲主流程 (不碰 DOM, 可以用 Node 測試)
 //
-// 節奏和原作一樣: 一年 = 一回合. 每年依序:
-//   年初   → 出賽定位 (二刀流/投/野) → 平日晚上主軸 → 裝備店
-//   年中   → 4 張事件卡 (練球, 比賽, LINE 群, 生活) → 感情/家庭大事
-//   練球   → 結算 52 次週六練球的出席 → 分配練球點數
-//   賽季   → 20 場聯賽 + 7 場隊內賽
-//   年末   → 尾牙抽獎, 隊內獎項, 年紀 +1 → 繼續或引退 (最多到 45 歲)
+// 節奏: 一年 = 一回合, 一年分成四季 (每季 3 個月, 13 個週六 + 13 個週日). 每年依序:
+//   年初   → 預算入帳, 老化 → 出賽定位 (二刀流/投/野)
+//   每一季 → (第 1, 3 季逛運動用品店) → 平日晚上 → 事件卡: 週六練球, 週日比賽, LINE 群, 生活
+//            → 練球結算 + 練球骰 → 這一季的比賽 (5 場聯賽 + 隊內賽)
+//   第 2 季 → 感情/家庭大事 (相遇, 求婚, 生小孩)
+//   年末   → 賽季結算, 尾牙抽獎, 隊內獎項, 年紀 +1 → 繼續或引退 (最多到 45 歲)
+//
+// 感情與隊友感情有門檻 (見 THRESH): 低於第一個門檻, 每季會隨機影響練球或比賽;
+// 感情低於第二個門檻, 整季被禁足 (不能練球比賽, 平日晚上強制約會做家事).
 //
 // 流程用 "步驟佇列" 實作: 每個步驟可能直接執行, 或丟出一個 prompt 等玩家回答.
 
@@ -22,12 +25,15 @@ import { seasonAwards, finalScore, careerTitles } from './awards.js';
 
 export const SAVE_VERSION = 3;
 
-// 紀錄分段 (畫面上一段一張卡片)
-const STAGE_OF = {
-  yearStart: '年初', role: '年初', evening: '年初', shop: '運動用品店',
-  'card:practice': '週六練球', 'card:game': '週日比賽', 'card:line': 'LINE 群組', 'card:life': '生活',
-  love: '感情與家庭', practice: '練球結算', alloc: '練球結算', season: '賽季', yearEnd: '年末',
-};
+// 紀錄分段 (畫面上一段一張卡片). 季內的步驟用 "第 N 季" 當標題.
+const STAGE_OF = { yearStart: '年初', role: '年初', shop: '運動用品店', seasonEnd: '賽季', yearEnd: '年末' };
+export const QUARTERS = 4;
+export const QNAME = ['', '第 1 季 (1~3 月)', '第 2 季 (4~6 月)', '第 3 季 (7~9 月)', '第 4 季 (10~12 月)'];
+const Q_PRACTICES = SCHEDULE.practices / QUARTERS; // 13
+const Q_INTRA = [0, 2, 2, 2, 1];                     // 每季的隊內賽場數 (合計 7)
+
+// 門檻: 感情比較重要, 有兩個門檻; 隊友感情一個
+export const THRESH = { aff1: 40, aff2: 20, rap1: 30 };
 
 export const jobOf = (p) => JOBS.find((j) => j.id === p.jobId) || JOBS[0];
 export const posName = (id) => POSITIONS.find((x) => x.id === id)?.name || id;
@@ -78,7 +84,7 @@ function fill(s, text, mate) {
 function run(s) {
   while (!s.prompt && s.queue.length && s.phase === 'play') {
     const step = s.queue.shift();
-    s.stage = STAGE_OF[step] || s.stage;
+    s.stage = STAGE_OF[step] || (s.y && s.y.q ? QNAME[s.y.q] : s.stage);
     STEPS[step](s);
   }
 }
@@ -101,12 +107,20 @@ export function answer(s, idx) {
 
 // ============ 年初 ============
 function startYear(s) {
-  const carry = (s.y && s.y.next) || {};
   s.y = {
-    missPractice: 0, homeBan: carry.missPractice || 0, missGame: 0, injuryWeeks: 0, cards: [], bought: [],
-    attended: 0, practiceRate: 0, stats: null, record: null, finish: null, awards: [],
+    q: 0, cards: [], bought: [], attended: 0, practiceRate: 0, stats: emptyStats(), table: null, opps: null,
+    record: null, finish: null, awards: [], missedGames: 0, hurt: 0, highlights: [],
+    missPractice: 0, missGame: 0, injuryWeeks: 0,
   };
-  s.queue = ['yearStart', 'role', 'evening', 'shop', 'card:practice', 'card:game', 'card:line', 'card:life', 'love', 'practice', 'alloc', 'season', 'yearEnd'];
+  const qs = [];
+  for (let q = 1; q <= QUARTERS; q++) {
+    qs.push('qStart');
+    if (q === 1 || q === 3) qs.push('shop');
+    qs.push('evening', 'card:practice', 'card:game', 'card:line', 'card:life');
+    if (q === 2) qs.push('love');
+    qs.push('practice', 'alloc', 'games');
+  }
+  s.queue = ['yearStart', 'role', ...qs, 'seasonEnd', 'yearEnd'];
 }
 
 const STEPS = {
@@ -134,17 +148,47 @@ const STEPS = {
         }
       }
     }
-    // 隊友感情會慢慢回到中間 (再好再壞, 一年後大家也忘得差不多)
-    p.rapport = Math.round(p.rapport * 0.75 + 12.5);
     updateMood(s);
   },
 
   role(s) {
-    ask(s, 'role', '今年的出賽定位', '要當二刀流, 還是專心一邊?', ROLES.map((r) => ({ label: r.name, sub: r.desc })));
+    ask(s, 'role', '今年的出賽定位', '要當二刀流, 還是專心一邊? (整年適用)', ROLES.map((r) => ({ label: r.name, sub: r.desc })));
+  },
+
+  // 每季開始: 重設這季的狀態, 檢查感情與隊友感情的門檻
+  qStart(s) {
+    const rng = rngOf(s);
+    const p = s.p, y = s.y;
+    y.q++;
+    s.stage = QNAME[y.q];
+    y.missPractice = 0; y.missGame = 0;
+    y.injuryWeeks = y.injuryCarry || 0; y.injuryCarry = 0;
+    y.grounded = false; y.pen = {};
+    // 隊友感情會慢慢回到中間 (再好再壞, 過一季大家也忘得差不多)
+    p.rapport = Math.round(p.rapport * 0.8 + 10);
+    const pt = p.partner;
+    if (pt && pt.aff < THRESH.aff2) {
+      y.grounded = true;
+      p.evening = 'love';
+      const chores = rng.pick(['洗碗', '掃地', '拖地', '洗衣服', '晾衣服', '刷馬桶', '洗廁所', '倒垃圾']);
+      log(s, 'bad', `🚫 感情跌破 ${THRESH.aff2}: ${pt.name} 下了禁足令! 這一季不能練球也不能比賽, 平日晚上要陪她約會, 還要${chores}.`);
+      const fx = applyFx(s, { aff: 12, mood: -6, rapport: -4 });
+      log(s, 'info', `└ ${fx}`);
+      return;
+    }
+    if (pt && pt.aff < THRESH.aff1 && rng.chance(0.6)) {
+      if (rng.chance(0.5)) { y.pen.practice = true; log(s, 'bad', `💢 感情低於 ${THRESH.aff1}: 跟 ${pt.name} 冷戰中, 練球時心不在焉 (這季練球骰 -1).`); }
+      else { y.pen.game = true; log(s, 'bad', `💢 感情低於 ${THRESH.aff1}: 出門比賽前又吵了一架, 上場完全沒心情 (這季比賽表現變差).`); }
+    }
+    if (p.rapport < THRESH.rap1 && rng.chance(0.5)) {
+      if (rng.chance(0.5)) { y.pen.practice = true; log(s, 'bad', `🧊 隊友感情低於 ${THRESH.rap1}: 練球沒人要幫你餵球 (這季練球骰 -1).`); }
+      else { y.pen.bench = true; log(s, 'bad', `🧊 隊友感情低於 ${THRESH.rap1}: 總教練這季很少排你先發.`); }
+    }
   },
 
   evening(s) {
-    ask(s, 'evening', '平日晚上要做什麼?', '下班後的時間, 今年主要拿來...', EVENINGS.map((e) => ({ label: e.name, sub: e.desc })));
+    if (s.y.grounded) return;
+    ask(s, 'evening', '這一季的平日晚上', '下班後的時間, 這三個月主要拿來...', EVENINGS.map((e) => ({ label: e.name, sub: e.desc })));
   },
 
   shop(s) {
@@ -154,8 +198,8 @@ const STEPS = {
     showShop(s);
   },
 
-  'card:practice': (s) => drawCard(s, 'practice'),
-  'card:game': (s) => drawCard(s, 'game'),
+  'card:practice': (s) => { if (!s.y.grounded) drawCard(s, 'practice'); },
+  'card:game': (s) => { if (!s.y.grounded) drawCard(s, 'game'); },
   'card:line': (s) => drawCard(s, 'line'),
   'card:life': (s) => drawCard(s, 'life'),
 
@@ -163,6 +207,7 @@ const STEPS = {
     const rng = rngOf(s);
     const p = s.p;
     const pt = p.partner;
+    s.stage = '感情與家庭';
     if (!pt && p.age < 40 && rng.chance(0.4)) {
       const pool = PARTNERS.filter((n) => !p.exes.includes(n));
       if (!pool.length) return;
@@ -188,18 +233,26 @@ const STEPS = {
     }
   },
 
+  // 這一季的週六練球 (13 次) + 練球骰
   practice(s) {
     const rng = rngOf(s);
     const p = s.p, y = s.y, job = jobOf(p);
+    const sr = (x) => Math.floor(x + rng.R()); // 隨機四捨五入
+    y.dice = [];
+    if (y.grounded) {
+      y.qAttended = 0; y.qRate = 0;
+      log(s, 'practice', `🧢 這一季被禁足, 週六練球出席 0/${Q_PRACTICES} 次.`);
+      return;
+    }
     const items = [];
-    const rain = rng.ri(3, 7);
-    items.push(['下雨取消', rain]);
+    const rain = rng.ri(0, 2);
+    if (rain) items.push(['下雨取消', rain]);
     const otFactor = (1 + (50 - p.career) / 100) * (p.evening === 'ot' ? 0.6 : 1);
-    const ot = rng.poisson(job.satOT * otFactor);
+    const ot = rng.poisson((job.satOT * otFactor) / QUARTERS);
     if (ot) items.push(['加班', ot]);
     if (p.partner) {
       const need = p.partner.married ? 3 + (60 - p.partner.aff) / 10 : 6 + (60 - p.partner.aff) / 8;
-      const dates = Math.max(0, Math.round(clamp(need, 1, 14) * (p.evening === 'love' ? 0.4 : 1)));
+      const dates = Math.max(0, sr((clamp(need, 1, 14) * (p.evening === 'love' ? 0.4 : 1)) / QUARTERS));
       if (dates) items.push([p.partner.married ? '陪老婆' : '約會', dates]);
     }
     let kid = 0;
@@ -207,69 +260,60 @@ const STEPS = {
       const age = s.year - by;
       kid += age < 1 ? 14 : age <= 3 ? 4 : age <= 6 ? 2 : 0;
     }
+    kid = sr(kid / QUARTERS);
     if (kid) items.push(['顧小孩', kid]);
-    const chronic = p.injuries.filter((x) => x.chronic).length * 4;
+    const chronic = p.injuries.filter((x) => x.chronic).length;
     if (chronic) items.push(['舊傷復健', chronic]);
     if (y.injuryWeeks) items.push(['受傷', y.injuryWeeks]);
     if (y.missPractice) items.push(['事件', y.missPractice]);
-    if (y.homeBan) items.push(['冷戰禁足', y.homeBan]);
     const missed = items.reduce((a, [, n]) => a + n, 0);
-    const attended = clamp(SCHEDULE.practices - missed, 0, SCHEDULE.practices);
-    y.attended = attended;
-    y.practiceRate = attended / SCHEDULE.practices;
+    const attended = clamp(Q_PRACTICES - missed, 0, Q_PRACTICES);
+    if (missed > Q_PRACTICES && y.injuryWeeks) y.injuryCarry = Math.min(y.injuryWeeks, missed - Q_PRACTICES);
+    y.qAttended = attended;
+    y.qRate = attended / Q_PRACTICES;
+    y.attended += attended;
+    s.career.practices += attended;
     // 練太多球 → 家庭失和; 常在家 → 感情變好
     if (p.partner) {
       const young = p.kids.some((b) => s.year - b <= 6);
-      const tol = p.partner.married ? (young ? 26 : 34) : 40;
+      const tol = (p.partner.married ? (young ? 26 : 34) : 40) / QUARTERS;
       const over = attended - tol;
-      if (over > 0) {
-        const d = Math.round(over * (young ? 0.8 : 0.5));
+      if (over > 0.5) {
+        const d = Math.max(1, Math.round(over * (young ? 1 : 0.7)));
         p.partner.aff = clamp(p.partner.aff - d, 0, 100);
-        log(s, 'love', `😤 一年練了 ${attended} 個週六, ${p.partner.name}: "你乾脆搬去球場住." (感情 -${d})`);
-      } else if (over <= -12) {
-        p.partner.aff = clamp(p.partner.aff + 4, 0, 100);
-        log(s, 'love', `🏠 今年週末常在家, ${p.partner.name} 很開心. (感情 +4)`);
+        log(s, 'love', `😤 這季練了 ${attended} 個週六, ${p.partner.name}: "你乾脆搬去球場住." (感情 -${d})`);
+      } else if (over <= -4) {
+        p.partner.aff = clamp(p.partner.aff + 2, 0, 100);
+        log(s, 'love', `🏠 這季週末常在家, ${p.partner.name} 很開心. (感情 +2)`);
       }
     }
-    s.career.practices += attended;
-    // 有沒有常來練球, 隊友都看在眼裡
-    if (attended >= 36) p.rapport = clamp(p.rapport + 4, 0, 100);
-    else if (attended < 20) p.rapport = clamp(p.rapport - 4, 0, 100);
 
-    // 🎲 練球骰 (原作的骰子機制): 基本 3~6 顆 (35% / 40% / 20% / 5%), 再依練球出席增減
-    const r = rng.R();
-    let n = r < 0.35 ? 3 : r < 0.75 ? 4 : r < 0.95 ? 5 : 6;
-    const rate = y.practiceRate;
+    // 🎲 練球骰 (原作的骰子機制), 一季擲一次: 基本 1 顆, 有機會多 1 顆
     const mods = [];
-    if (rate >= 0.75) { n += 1; mods.push('練球認真 +1'); }
-    else if (rate < 0.2) { n -= 2; mods.push('幾乎沒來練 -2'); }
-    else if (rate < 0.4) { n -= 1; mods.push('練太少 -1'); }
-    if (p.evening === 'cage') { n += 1; mods.push('打擊場 +1'); }
-    if (p.role !== 'TW') { n += 1; mods.push('專心一邊 +1'); }
-    n = Math.max(1, n);
-    const dice = [];
+    let n = 1;
+    let extra = 0.05 + 0.35 * y.qRate;
+    if (p.evening === 'cage') { extra += 0.25; mods.push('打擊場'); }
+    if (p.role !== 'TW') { extra += 0.15; mods.push('專心一邊'); }
+    if (rng.chance(extra)) { n++; mods.push('多 1 顆'); }
+    if (y.qRate < 0.3 && rng.chance(0.5)) { n--; mods.push('練太少 -1'); }
+    if (y.pen.practice) { n--; mods.push('心不在焉 -1'); }
+    n = Math.max(0, n);
     let newSix = 0;
     for (let i = 0; i < n; i++) {
       const v = p.genius ? rng.ri(4, 6) : rng.ri(1, 6);
-      dice.push({ v, label: '骰' });
+      y.dice.push({ v, label: '骰' });
       if (v === 6 && !p.genius && p.age < 28) { p.sixes++; newSix++; }
     }
-    if (p.pts > 0) { dice.push({ v: p.pts, label: '加練' }); p.pts = 0; }
-    y.dice = dice;
-    if (p.evening === 'gym') {
-      p.gymYears++;
-      p.ab.sta = clamp(p.ab.sta + 1, 20, AB_MAX);
-      p.ab.pow = clamp(p.ab.pow + 1, 20, AB_MAX);
-    }
-    log(s, 'practice', `🧢 今年週六練球出席 ${attended}/${SCHEDULE.practices} 次 (缺席: ${items.map(([nm, c]) => `${nm} ${c}`).join(', ')}).`);
-    const faces = dice.filter((d) => d.label === '骰').map((d) => DIE_FACE[d.v]).join(' ');
-    const bonus = dice.find((d) => d.label === '加練');
-    log(s, 'dice', `🎲 練球骰 ${n} 顆${mods.length ? ` (${mods.join(', ')})` : ''}: ${faces}${bonus ? ` + 事件加練 ${bonus.v} 點` : ''}${newSix ? ` · 28 歲前的 6 累計 ${p.sixes}/5` : ''}`);
+    // 事件給的加練點數, 一半變成一顆 "加練" 骰
+    if (p.pts > 0) { const v = Math.ceil(p.pts / 2); y.dice.push({ v, label: '加練' }); p.pts = 0; }
+    log(s, 'practice', `🧢 週六練球出席 ${attended}/${Q_PRACTICES} 次${items.length ? ` (缺席: ${items.map(([nm, c]) => `${nm} ${c}`).join(', ')})` : ' (全勤!)'}.`);
+    const faces = y.dice.filter((d) => d.label === '骰').map((d) => DIE_FACE[d.v]).join(' ');
+    const bonus = y.dice.find((d) => d.label === '加練');
+    log(s, 'dice', `🎲 練球骰 ${n} 顆${mods.length ? ` (${mods.join(', ')})` : ''}${faces ? `: ${faces}` : ''}${bonus ? ` + 事件加練 ${bonus.v} 點` : ''}${newSix ? ` · 28 歲前的 6 累計 ${p.sixes}/5` : ''}`);
     if (!p.genius && p.sixes >= 5 && p.age < 28) {
       p.genius = true;
       log(s, 'good', '🌟 隱藏素質解鎖: 天才! 28 歲前五度擲出 6, 從此每顆練球骰至少 4 點.');
     }
-    if (p.evening === 'gym') log(s, 'info', '🏋️ 健身成果: 體力 +1, 力量 +1');
   },
 
   alloc(s) {
@@ -278,8 +322,8 @@ const STEPS = {
     s.prompt = { type: 'alloc', key: 'alloc', title: '分配練球骰', keys: trainableKeys(s.p.role), dice };
   },
 
-  season(s) { playSeason(s); },
-
+  games(s) { playQuarter(s); },
+  seasonEnd(s) { endSeason(s); },
   yearEnd(s) { endYear(s); },
 };
 
@@ -295,7 +339,14 @@ const HANDLERS = {
     log(s, 'act', `🌙 平日晚上: ${EVENINGS[i].name}`);
     // 每個選擇都有得有失
     const fx = { ...EVENINGS[i].fx };
-    if (p.evening !== 'ot') fx.career = (fx.career || 0) - Math.round(4 * jobOf(p).pressure);
+    if (p.evening !== 'ot') fx.career = (fx.career || 0) - Math.round(jobOf(p).pressure);
+    if (p.evening === 'gym') {
+      p.gymYears += 1 / QUARTERS;
+      const rng = rngOf(s);
+      fx.ab = {};
+      if (rng.chance(0.4)) fx.ab.sta = 1;
+      if (rng.chance(0.4)) fx.ab.pow = 1;
+    }
     const txt = applyFx(s, fx);
     if (txt) log(s, 'info', `└ ${txt}`);
   },
@@ -412,13 +463,15 @@ function showShop(s) {
     disabled: it.price > p.budget,
   }));
   opts.push({ label: '離開裝備店', sub: `剩餘預算 ${p.budget.toLocaleString()} 元` });
-  ask(s, 'shop', '🧤 運動用品店', `預算 ${p.budget.toLocaleString()} 元. 今天架上有:${p.promisesOld ? ` (你去年在群組喊過 ${p.promisesOld} 次 "買", 今年沒買就算數)` : ''}`, opts);
+  ask(s, 'shop', `🧤 運動用品店 (${s.y.q <= 2 ? '上半年' : '下半年'})`, `預算 ${p.budget.toLocaleString()} 元. 今天架上有:${p.promisesOld ? ` (你去年在群組喊過 ${p.promisesOld} 次 "買", 今年沒買就算數)` : ''}`, opts);
 }
 
 function drawCard(s, cat) {
   const rng = rngOf(s);
   const used = s.y.cards;
-  const pool = EVENTS.filter((e) => e.cat === cat && !used.includes(e.id) && (!e.when || e.when(s)));
+  const ok = EVENTS.filter((e) => e.cat === cat && (!e.when || e.when(s)));
+  let pool = ok.filter((e) => !used.includes(e.id));
+  if (!pool.length) pool = ok.filter((e) => e.id !== used[used.length - 1]); // 一年 16 張, 牌不夠就重複, 但不連續
   if (!pool.length) return;
   const ev = rng.weighted(pool);
   used.push(ev.id);
@@ -427,7 +480,7 @@ function drawCard(s, cat) {
   const order = ev.choices.map((c, i) => i).sort((a, b) => oddsOf(s, ev.choices[b]) - oddsOf(s, ev.choices[a]));
   const pct = (c) => `成功率 ${Math.round(oddsOf(s, c) * 100)}%`;
   const catName = { practice: '練球', game: '比賽', line: 'LINE 群', life: '生活' }[cat];
-  ask(s, 'card', `事件｜${catName}｜${ev.title}`, fill(s, ev.text, mate),
+  ask(s, 'card', `事件｜第 ${s.y.q} 季 · ${catName}｜${ev.title}`, fill(s, ev.text, mate),
     order.map((i) => ({ label: fill(s, ev.choices[i].label, mate), sub: pct(ev.choices[i]) })), { id: ev.id, mate, order });
 }
 
@@ -460,7 +513,8 @@ function applyFx(s, fx) {
     parts.push(`${fx.injury.name}, 休 ${fx.injury.weeks} 週`);
   }
   if (fx.promise) { p.promises += fx.promise; }
-  if (fx.vibe) { p.vibe = (p.vibe || 0) + fx.vibe; parts.push(`氣氛隊友指數 +${fx.vibe}`); }
+  // 打得好的人搞笑叫幽默, 打不好的人搞笑才叫 "氣氛"
+  if (fx.vibe && p.form < 0.5) { p.vibe = (p.vibe || 0) + fx.vibe; parts.push(`氣氛隊友指數 +${fx.vibe}`); }
   return parts.join(', ');
 }
 
@@ -506,59 +560,66 @@ export function finishAlloc(s) {
 }
 export const DIE_FACE = ['', '⚀', '⚁', '⚂', '⚃', '⚄', '⚅'];
 
-// ============ 賽季 ============
-function playSeason(s) {
+// ============ 每一季的比賽 ============
+function playQuarter(s) {
   const rng = rngOf(s);
-  const p = s.p, y = s.y, job = jobOf(p);
+  const p = s.p, y = s.y, job = jobOf(p), q = y.q;
   const st = emptyStats();
-  // 先決定哪些週日不能來
-  const otFactor = (1 + (50 - p.career) / 100) * (p.evening === 'ot' ? 0.6 : 1);
-  let miss = rng.poisson(job.sunOT * otFactor) + y.missGame + Math.round(y.injuryWeeks * 0.6);
-  for (const by of p.kids) if (s.year - by < 1) miss += 5;
-  miss += p.injuries.filter((x) => x.chronic).length;
-  const total = SCHEDULE.leagueGames + SCHEDULE.intraGames;
-  const missSet = new Set();
-  while (missSet.size < Math.min(total, miss)) missSet.add(rng.ri(0, total - 1));
-
-  // 賽程: 聯賽對每隊 4 場 + 隊內賽穿插
-  const opps = LEAGUE.opponents.map((o) => ({ ...o, rating: clamp(o.rating + rng.ri(-3, 3), 25, 75) }));
+  if (!y.opps) {
+    y.opps = LEAGUE.opponents.map((o) => ({ ...o, rating: clamp(o.rating + rng.ri(-3, 3), 25, 75) }));
+    y.table = {};
+    for (const n of [TEAM.name, ...y.opps.map((o) => o.name)]) y.table[n] = { w: 0, l: 0, t: 0 };
+  }
+  const opps = y.opps, table = y.table;
+  // 賽程: 這季聯賽每隊各 1 場 + 隊內賽穿插
   const games = [];
-  for (let r = 0; r < SCHEDULE.leagueGames; r++) games.push({ opp: r % opps.length, intra: false });
-  for (let i = 0; i < SCHEDULE.intraGames; i++) games.splice(rng.ri(0, games.length), 0, { intra: true });
+  for (let r = 0; r < SCHEDULE.leagueGames / QUARTERS; r++) games.push({ opp: r % opps.length, intra: false });
+  for (let i = 0; i < Q_INTRA[q]; i++) games.splice(rng.ri(0, games.length), 0, { intra: true });
+  // 先決定哪些週日不能來
+  const sr = (x) => Math.floor(x + rng.R());
+  const otFactor = (1 + (50 - p.career) / 100) * (p.evening === 'ot' ? 0.6 : 1);
+  let miss = rng.poisson((job.sunOT * otFactor) / QUARTERS) + y.missGame + sr(y.injuryWeeks * 0.6);
+  for (const by of p.kids) if (s.year - by < 1) miss += sr(5 / QUARTERS);
+  miss += sr(p.injuries.filter((x) => x.chronic).length / QUARTERS);
+  if (y.grounded) miss = games.length;
+  const missSet = new Set();
+  while (missSet.size < Math.min(games.length, miss)) missSet.add(rng.ri(0, games.length - 1));
 
-  const table = {};
-  for (const n of [TEAM.name, ...opps.map((o) => o.name)]) table[n] = { w: 0, l: 0, t: 0 };
+  const rate = y.qRate || 0;
   const bfOvr = batOvr(p) * 0.75 + fieldOvr(p) * 0.25;
-  const batStart = clamp(0.25 + (bfOvr - 42) / 20 + y.practiceRate * 0.25 + (p.rapport - 50) / 300, 0.08, 0.97);
-  const pitStart = clamp(0.08 + (pitchOvr(p) - 42) / 30 + y.practiceRate * 0.12, 0.03, 0.5);
-  let hurt = 0, highlights = [], gi = 0;
-  for (const g of games) {
-    const idx = gi++;
+  const bench = y.pen.bench ? 0.6 : 1;
+  const batStart = clamp((0.25 + (bfOvr - 42) / 20 + rate * 0.25 + (p.rapport - 50) / 300) * bench, 0.05, 0.97);
+  const pitStart = clamp((0.08 + (pitchOvr(p) - 42) / 30 + rate * 0.12) * bench, 0.02, 0.5);
+  // 感情不好, 上場沒心情: 暫時把心情壓低
+  const realMood = p.mood;
+  if (y.pen.game) p.mood = clamp(p.mood - 30, 0, 100);
+  let played = 0;
+  games.forEach((g, idx) => {
     const opp = g.intra ? { name: '隊內紅白對抗', rating: TEAM.rating } : opps[g.opp];
     let bat = null, pitch = null;
-    const absent = missSet.has(idx) || hurt > 0;
-    if (hurt > 0) hurt--;
+    const absent = missSet.has(idx) || y.hurt > 0;
+    if (absent && !missSet.has(idx)) y.hurt--;
     if (!absent) {
       if (p.role !== 'P') bat = g.intra || rng.chance(batStart) ? 'start' : rng.chance(0.5) ? 'pinch' : null;
       if (p.role !== 'F') pitch = rng.chance(g.intra ? 0.5 : pitStart) ? 'start' : rng.chance(0.35) ? 'relief' : null;
       if (p.role === 'P' && pitch === 'start' && rng.chance(0.3)) bat = 'start'; // 投手也上場打擊
-    }
+    } else y.missedGames++;
     const pos = rng.chance(0.7) || p.pos2 === p.pos1 ? p.pos1 : p.pos2;
     const m = simulateGame(p, { oppRating: opp.rating, teamRating: TEAM.rating, bat, pitch, pos }, rng);
     addStats(st, m.stats);
-    if (m.stats.hr && highlights.length < 3) highlights.push(`vs ${opp.name} 敲出全壘打`);
-    if (m.stats.w && m.stats.outs >= 18 && highlights.length < 3) highlights.push(`vs ${opp.name} 主投 ${Math.floor(m.stats.outs / 3)} 局拿下勝投`);
+    if (bat || pitch) played++;
+    if (m.stats.hr && y.highlights.length < 3) y.highlights.push(`第 ${q} 季 vs ${opp.name} 敲出全壘打`);
+    if (m.stats.w && m.stats.outs >= 18 && y.highlights.length < 3) y.highlights.push(`第 ${q} 季 vs ${opp.name} 主投 ${Math.floor(m.stats.outs / 3)} 局拿下勝投`);
     // 比賽中受傷
     if ((bat || pitch) && rng.chance(0.006 + Math.max(0, p.age - 30) * 0.0015)) {
       const inj = rng.pick(['大腿拉傷', '腳踝扭傷', '手指挫傷', '腰閃到']);
-      hurt = rng.ri(2, 5);
+      y.hurt = rng.ri(2, 5);
       p.injuries.push({ name: inj, chronic: false, year: s.year });
-      log(s, 'bad', `🤕 比賽中${inj}, 休息 ${hurt} 場.`);
+      log(s, 'bad', `🤕 比賽中${inj}, 休息 ${y.hurt} 場.`);
     }
     if (!g.intra) {
       const me = table[TEAM.name], o = table[opp.name];
       if (m.result === 'W') { me.w++; o.l++; } else if (m.result === 'L') { me.l++; o.w++; } else { me.t++; o.t++; }
-      // 其他隊伍之間的比賽
       const others = opps.filter((x) => x.name !== opp.name);
       for (let i = 0; i + 1 < others.length; i += 2) {
         const r = simulateOther(others[i].rating, others[i + 1].rating, rng);
@@ -566,21 +627,36 @@ function playSeason(s) {
         if (r === 'A') { A.w++; B.l++; } else if (r === 'B') { A.l++; B.w++; } else { A.t++; B.t++; }
       }
     }
-  }
+  });
+  p.mood = realMood;
+  addStats(y.stats, st);
+  const me = table[TEAM.name];
+  const parts = [];
+  if (st.pa) parts.push(`打擊 ${st.pa} 打席 ${st.h} 安 ${st.hr} 轟`);
+  if (st.outs) parts.push(`投 ${Math.floor(st.outs / 3)} 局 失 ${st.er} 分`);
+  log(s, 'me', `📊 這季出賽 ${played}/${games.length} 場${parts.length ? ` · ${parts.join(' · ')}` : ''} · 球隊累計 ${me.w} 勝 ${me.l} 敗 ${me.t} 和`);
+}
+
+// ============ 賽季結算 (第 4 季打完) ============
+function endSeason(s) {
+  const rng = rngOf(s);
+  const p = s.p, y = s.y, st = y.stats, table = y.table;
   const rank = standings(table);
   const pos = rank.findIndex((t) => t.name === TEAM.name) + 1;
   const me = table[TEAM.name];
-  y.stats = st;
-  y.table = table;
   s.lastTable = table;
   y.record = `${me.w}-${me.l}-${me.t}`;
   y.finish = pos === 1 ? '冠軍' : `第 ${pos} 名`;
+  y.practiceRate = y.attended / SCHEDULE.practices;
   y.war = warLine(st);
   // 表現 (給精神喊話等事件用): 0 ~ 1
   const perf = (st.pa ? clamp((avg(st) - 0.18) / 0.25, 0, 1) : 0.3) * (p.role === 'P' ? 0 : 1)
     + (st.outs ? clamp((7 - era(st)) / 6, 0, 1) : 0.3) * (p.role === 'F' ? 0 : 1);
   p.form = clamp(perf / (p.role === 'TW' ? 2 : 1), 0, 1);
   addStats(s.career.stats, st);
+  // 有沒有常來練球, 隊友都看在眼裡
+  if (y.attended >= 36) p.rapport = clamp(p.rapport + 4, 0, 100);
+  else if (y.attended < 20) p.rapport = clamp(p.rapport - 4, 0, 100);
 
   log(s, 'h', `⚾ ${LEAGUE.name}: ${TEAM.name} ${me.w} 勝 ${me.l} 敗 ${me.t} 和, ${y.finish}${pos === 1 ? '! 🏆' : ''}`);
   const parts = [];
@@ -588,9 +664,9 @@ function playSeason(s) {
   if (st.outs) parts.push(`投球 ${st.pg} 場 ${Math.floor(st.outs / 3)} 局, ${st.w} 勝 ${st.l} 敗 ${st.sv} 救援, 防禦率 ${era(st).toFixed(2)}`);
   if (!parts.length) parts.push('今年幾乎沒有上場機會...');
   log(s, 'me', `📊 ${parts.join(' | ')}`);
-  log(s, 'me', `📈 WAR: 投手 ${y.war.pit.toFixed(1)} / 野手 ${y.war.bat.toFixed(1)} / 平均 ${y.war.avg.toFixed(1)}`);
-  if (missSet.size) log(s, 'info', `今年缺席了 ${missSet.size} 場比賽.`);
-  for (const h of highlights) log(s, 'good', `✨ ${h}`);
+  log(s, 'me', `📈 WAR: 投手 ${y.war.pit.toFixed(1)} / 野手 ${y.war.bat.toFixed(1)} / 平均 ${y.war.avg.toFixed(1)} · 練球 ${y.attended}/${SCHEDULE.practices}`);
+  if (y.missedGames) log(s, 'info', `今年缺席了 ${y.missedGames} 場比賽.`);
+  for (const h of y.highlights) log(s, 'good', `✨ ${h}`);
   const mate = rng.pick(TEAMMATES);
   log(s, 'meme', `😂 本季花絮: ${mate.name}${mate.tag}.`);
   if (pos === 1) s.career.champs++;
@@ -650,8 +726,7 @@ function endYear(s) {
         p.rapport = clamp(p.rapport - 5, 0, 100);
       } else {
         p.mood = clamp(p.mood - 12, 0, 100);
-        s.y.next = { missPractice: 6 };
-        log(s, 'bad', `🥶 你和 ${pt.name} 陷入冷戰, 家裡的空氣比冬天的球場還冷. 明年週末要乖乖在家. (心情 -12)`);
+        log(s, 'bad', `🥶 你和 ${pt.name} 陷入冷戰, 家裡的空氣比冬天的球場還冷. (心情 -12, 冷戰兩年會離婚)`);
       }
     } else if (pt.married) {
       pt.cold = 0;
