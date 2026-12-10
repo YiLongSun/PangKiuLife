@@ -1,0 +1,98 @@
+<!DOCTYPE html>
+<html lang="zh-Hant-TW">
+
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <meta name="theme-color" content="#0d3b2e">
+  <title>乙組棒球人生 PangKiuLife</title>
+  <meta name="description" content="從加入乙組球隊開始, 在工作, 家庭, 啤酒與球場之間求生存的棒球人生模擬器.">
+  <meta property="og:title" content="乙組棒球人生 PangKiuLife">
+  <meta property="og:description" content="乙組棒球人生模擬器. 在加班, 約會, 顧小孩與膝蓋的夾擊下, 你能打出多少 WAR, 收集多少手套?">
+  <link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="css/style.css">
+  <script type="module" src="src/main.js"></script>
+</head>
+
+<body>
+
+  <!-- 開始畫面 -->
+  <main id="start" class="screen">
+    <div class="start-card">
+      <h1 class="logo">乙組棒球人生<span>PangKiuLife</span></h1>
+      <p class="sub" id="start-sub">乙組棒球人生模擬器</p>
+      <p class="tagline">比的不只是打擊率, 還有手套數量, 老婆, 小孩, 跟身上有沒有傷.</p>
+
+      <form id="start-form" autocomplete="off">
+        <div class="row">
+          <label>名字 <input id="in-name" maxlength="10" placeholder="你的名字" required></label>
+          <label class="short">背號 <input id="in-number" maxlength="2" inputmode="numeric" placeholder="#"></label>
+        </div>
+        <div class="row">
+          <label>第一守備位置 <select id="in-pos1"></select></label>
+          <label>第二守備位置 <select id="in-pos2"></select></label>
+        </div>
+        <p class="hint">每個人都可以投球, 每年再決定要二刀流, 專心投球, 還是專心守備.</p>
+        <div class="row">
+          <label>正職 <select id="in-job"></select></label>
+          <label>感情狀態 <select id="in-partner"></select></label>
+        </div>
+        <p class="hint" id="job-desc"></p>
+        <p class="hint">25 歲入隊, 大家的起始能力都一樣, 最多打到 45 歲.</p>
+        <details>
+          <summary>進階: 種子碼</summary>
+          <label>種子碼 (同一組種子 + 同樣的選擇 = 同一段人生) <input id="in-seed" maxlength="20" placeholder="留空 = 隨機"></label>
+        </details>
+        <div class="btns">
+          <button type="submit" class="primary">⚾ 入隊報到</button>
+          <button type="button" id="btn-continue" hidden>繼續上次的人生</button>
+        </div>
+      </form>
+    </div>
+  </main>
+
+  <!-- 遊戲畫面 -->
+  <main id="game" class="screen" hidden>
+    <header class="topbar">
+      <div class="tb-team" id="tb-team"></div>
+      <div class="tb-info" id="tb-info"></div>
+      <button id="btn-menu" class="ghost" title="選單">☰</button>
+    </header>
+    <div class="layout">
+      <aside class="panel" id="status"></aside>
+      <section class="main-col">
+        <div class="log" id="log" aria-live="polite"></div>
+        <div class="actions" id="actions"></div>
+      </section>
+    </div>
+  </main>
+
+  <dialog id="menu">
+    <h3>選單</h3>
+    <p id="menu-seed"></p>
+    <div class="btns col">
+      <button id="m-standings">📊 聯盟戰績表</button>
+      <button id="m-career">📜 生涯年表</button>
+      <button id="m-gear">🧤 裝備收藏</button>
+      <button id="m-retire">👋 宣布引退</button>
+      <button id="m-new">🔄 放棄這段人生, 重新開始</button>
+      <button id="m-close" class="primary">關閉</button>
+    </div>
+  </dialog>
+
+  <dialog id="info-dialog">
+    <div id="info-body"></div>
+    <div class="btns"><button class="primary" id="info-close">關閉</button></div>
+  </dialog>
+
+  <footer class="credits">
+    <p>
+      遊戲概念與靈感來自 <a href="https://github.com/LeoGGcat/yakyulife" target="_blank" rel="noopener">YaKy⚾Life 棒球人生模擬器</a>
+      (原作者 <a href="https://github.com/LeoGGcat" target="_blank" rel="noopener">LeoGGcat</a> / 最先生),
+      本作依 <a href="https://creativecommons.org/licenses/by-nc/4.0/deed.zh-hant" target="_blank" rel="noopener">CC BY-NC
+        4.0</a> 授權改作, 僅供非商業娛樂使用.
+    </p>
+  </footer>
+</body>
+
+</html>

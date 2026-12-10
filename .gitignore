@@ -1,0 +1,7 @@
+node_modules/
+_site/
+.DS_Store
+Thumbs.db
+
+# 開發筆記 (不上 GitHub)
+_notes/
