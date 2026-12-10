@@ -24,6 +24,7 @@ const esc = (t) => String(t).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&l
 let S = null;
 let shown = 0;       // 已經畫到畫面上的紀錄筆數
 let detailTab = 'ab';
+let pause = null;    // 重大事件: 先停在操作區, 讓玩家看清楚再繼續
 
 /* ========== 存檔 ========== */
 function save() { try { localStorage.setItem(SAVE_KEY, JSON.stringify(S)); } catch (e) { /* 忽略 */ } }
@@ -86,7 +87,9 @@ function enterGame() {
   $('app').hidden = false;
   $('log').innerHTML = '';
   shown = 0;
+  pause = null;
   render();
+  requestAnimationFrame(() => { $('log').scrollTop = $('log').scrollHeight; });
 }
 
 /* ========== 記分板 ========== */
@@ -101,7 +104,7 @@ function renderBoard() {
   if (p.shuoshuo) chips.push('<span class="chip bad">說說哥</span>');
   $('bd-role').innerHTML = chips.join('');
   const ended = S.phase === 'ended';
-  $('bd-team').innerHTML = `<span class="lbl">${esc(jobOf(p).name)}</span><span class="row"><span class="nm">${TEAM.name}</span><span class="badge">${ended ? '引退' : `第 ${(S.y && S.y.q) || 1} 季`}</span></span>`;
+  $('bd-team').innerHTML = `<span class="lbl">${esc(jobOf(p).name)}</span><span class="row"><span class="nm">${TEAM.name}</span><span class="badge">${ended ? '引退' : `第 ${S.year} 年`}</span></span>`;
   $('bd-age').textContent = p.age;
   $('bd-year').textContent = yearOf(S.year);
   $('bd-war').textContent = w.avg.toFixed(1);
@@ -129,7 +132,7 @@ function lifeHtml() {
   const unpaid = p.promises + (p.promisesOld || 0);
   return `<div class="sec-h">人生</div>
     ${meter('球技', skillOf(p), 'skill')}${meter('心情', p.mood)}${meter('事業', p.career)}${meter('隊友感情', p.rapport, '', [THRESH.rap1])}${pt ? meter('感情', pt.aff, 'love', [THRESH.aff1, THRESH.aff2]) : ''}
-    <p class="thresh-note">隊友感情 &lt; ${THRESH.rap1}, 感情 &lt; ${THRESH.aff1}: 每季可能影響練球或比賽. 感情 &lt; ${THRESH.aff2}: 整季禁足.</p>
+    <p class="thresh-note">隊友感情 &lt; ${THRESH.rap1}, 感情 &lt; ${THRESH.aff1}: 這季可能影響練球或比賽. 感情 &lt; ${THRESH.aff2}: 整季禁足.</p>
     <div class="sec-h">生活</div>
     ${kv('感情', love)}
     ${p.kids.length ? kv('小孩', `${p.kids.length} 個`) : ''}
@@ -214,7 +217,7 @@ function renderLog() {
       body.appendChild(card);
     }
     const ln = document.createElement('div');
-    ln.className = `ln t-${l.type}`;
+    ln.className = `ln t-${l.type}${l.big ? ' big' : ''}`;
     ln.textContent = l.text;
     card.appendChild(ln);
   }
@@ -226,7 +229,9 @@ function renderLog() {
 /* ========== 操作區 ========== */
 function renderAct() {
   const box = $('act'), pr = S.prompt;
-  $('act-side').classList.remove('tall');
+  // 每個新的決定都從操作區最上面開始顯示
+  $('act-side').scrollTop = 0; box.scrollTop = 0;
+  if (pause) return renderPause();
   if (S.phase === 'ended') return renderEndAct();
   if (!pr) { box.innerHTML = ''; return; }
   if (pr.type === 'alloc') return renderAlloc();
@@ -239,13 +244,27 @@ function renderAct() {
   box.querySelectorAll('[data-i]').forEach((b) => (b.onclick = () => act(() => answer(S, +b.dataset.i))));
 }
 
+// 重大事件: 操作區先顯示發生了什麼, 等一下才能按繼續
+function renderPause() {
+  const box = $('act');
+  box.innerHTML = `
+    <span class="act-cat">重大事件</span>
+    <div class="act-title">⚠️ 先停一下</div>
+    <div class="pause-list">${pause.map((l) => `<div class="ln t-${l.type}">${esc(l.text)}</div>`).join('')}</div>
+    <button class="btn main" id="b-ack" disabled>知道了, 繼續</button>`;
+  $('act-side').classList.remove('flash');
+  void $('act-side').offsetWidth; // 重新觸發動畫
+  $('act-side').classList.add('flash');
+  setTimeout(() => { const b = $('b-ack'); if (b) b.disabled = false; }, 900);
+  $('b-ack').onclick = () => { pause = null; renderAct(); };
+}
+
 let selDie = 0;
 function renderAlloc() {
   const p = S.p, pr = S.prompt;
   const left = pr.dice.filter((d) => !d.used);
   if (!pr.dice[selDie] || pr.dice[selDie].used) selDie = pr.dice.findIndex((d) => !d.used);
   const sel = pr.dice[selDie];
-  $('act-side').classList.add('tall');
   $('act').innerHTML = `
     <div class="act-title">🎲 分配練球骰</div>
     <p class="pool">${left.length ? `點一顆骰, 再點能力 · 剩 ${left.length} 顆` : '骰子都分配完了!'}</p>
@@ -266,8 +285,8 @@ function renderAlloc() {
     }).join('')}</div>
     <div class="row2"><button class="btn" id="al-auto" ${left.length ? '' : 'disabled'}>幫我分配</button><button class="btn main" id="al-done">完成${left.length ? ' (剩下自動)' : ''}</button></div>`;
   $('act').querySelectorAll('[data-d]').forEach((b) => (b.onclick = () => { selDie = +b.dataset.d; renderAlloc(); }));
-  $('act').querySelectorAll('[data-k]').forEach((b) => (b.onclick = () => { allocDie(S, selDie, b.dataset.k); save(); renderBoard(); renderLog(); renderSide(); renderAlloc(); }));
-  $('al-auto').onclick = () => { autoAlloc(S); save(); renderBoard(); renderLog(); renderSide(); renderAlloc(); };
+  $('act').querySelectorAll('[data-k]').forEach((b) => (b.onclick = () => { allocDie(S, selDie, b.dataset.k); save(); renderBoard(); renderLog(); renderSide(); renderAlloc(); scrollLog(); }));
+  $('al-auto').onclick = () => { autoAlloc(S); save(); renderBoard(); renderLog(); renderSide(); renderAlloc(); scrollLog(); };
   $('al-done').onclick = () => act(() => finishAlloc(S));
 }
 
@@ -324,11 +343,23 @@ function render() {
   renderSide();
   renderAct();
   $('menu-seed').textContent = `種子碼: ${S.seed}`;
-  // 捲到最新的紀錄 (手機版操作區蓋在下方, 所以捲到底)
-  requestAnimationFrame(() => window.scrollTo({ top: document.documentElement.scrollHeight }));
 }
 
-function act(fn) { fn(); save(); render(); }
+// 紀錄區自己捲動: 有新紀錄就捲到最下面, 操作區不動
+function scrollLog() {
+  const el = $('log');
+  requestAnimationFrame(() => el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' }));
+}
+
+function act(fn) {
+  const before = S.log.length;
+  fn();
+  const bigs = S.log.slice(before).filter((l) => l.big);
+  if (bigs.length) pause = bigs;
+  save();
+  render();
+  if (S.log.length > before) scrollLog();
+}
 
 function restart() {
   localStorage.removeItem(SAVE_KEY);
